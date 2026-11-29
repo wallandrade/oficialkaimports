@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, marketingExpensesTable } from "@workspace/db";
 import { DEFAULT_TENANT_ID } from "./tenant-context";
+import { readMetaAdsSettings } from "./meta-ads";
 import { getYuryMotoboyApiBase } from "./motoboy-yury-config";
 import {
   META_ADS_CHANNEL,
@@ -22,6 +23,7 @@ export type MetaAdsPullResult =
   | { action: "apply"; since: string; until: string; upserted: number; deleted: number };
 
 export async function pullYuryMetaAdsSpend(): Promise<MetaAdsPullResult> {
+  if (readMetaAdsSettings(process.env).configured) return { action: "idle" };
   const token = getYuryMetaAdsSyncToken();
   if (!token) return { action: "idle" };
 

@@ -1,3 +1,4 @@
+import { readMetaAdsSettings } from "./meta-ads";
 import { isYuryMetaAdsSyncConfigured } from "./meta-ads-spend";
 import { pullYuryMetaAdsSpend } from "./meta-ads-sync";
 
@@ -29,6 +30,10 @@ async function runPull(reason: string): Promise<void> {
 }
 
 export function startYuryMetaAdsSyncJob(): void {
+  if (readMetaAdsSettings(process.env).configured) {
+    console.log("[YuryMetaAds] pull antigo desligado: a conta C2 entra direto da Meta.");
+    return;
+  }
   if (!isYuryMetaAdsSyncConfigured()) {
     console.log("[YuryMetaAds] Sync job idle (YURY_META_ADS_SYNC_TOKEN ausente).");
     return;

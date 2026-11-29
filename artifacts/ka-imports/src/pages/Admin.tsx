@@ -138,6 +138,10 @@ function authHeaders() {
     : { "Content-Type": "application/json" };
 }
 
+function isAutomaticMarketingExpenseId(id: string): boolean {
+  return /^meta-ads-\d{5,20}-\d{4}-\d{2}-\d{2}$/.test(id) || /^yury-meta-ads:\d{4}-\d{2}-\d{2}$/.test(id);
+}
+
 function normalizeHexColor(value: string): string {
   const raw = String(value || "").trim();
   if (!raw) return "";
@@ -2382,6 +2386,14 @@ export default function Admin() {
   const [marketingExpensesSubmitting, setMarketingExpensesSubmitting] = useState(false);
   const [marketingExpenseDeletingId, setMarketingExpenseDeletingId] = useState<string | null>(null);
   const [marketingExpensesLoading, setMarketingExpensesLoading] = useState(false);
+  const [metaAdsSyncing, setMetaAdsSyncing] = useState(false);
+  const [metaAdsStatus, setMetaAdsStatus] = useState<{
+    configured: boolean;
+    autoSync: boolean;
+    accountIdMasked: string | null;
+    lookbackDays: number;
+    lastSync: { at: string; ok: boolean; message: string | null } | null;
+  } | null>(null);
   const [marketingExpenseLedger, setMarketingExpenseLedger] = useState<{
     items: Array<{
       id: string;
@@ -3302,6 +3314,52 @@ export default function Admin() {
       setMarketingExpenseDeletingId(null);
     }
   }, [BASE, fetchFinancialSummary, fetchMonthNetRevenue, fetchMarketingExpenses, marketingExpenseEditingId]);
+
+  const fetchMetaAdsStatus = React.useCallback(async () => {
+    if (!isPrimary || adminTenantId !== "tenant_loja1") return;
+    try {
+      const res = await fetch(`${BASE}/api/admin/meta-ads`, { headers: authHeaders() as HeadersInit });
+      if (!res.ok) return;
+      const data = await res.json() as {
+        configured?: boolean;
+        autoSync?: boolean;
+        accountIdMasked?: string | null;
+        lookbackDays?: number;
+        lastSync?: { at: string; ok: boolean; message: string | null } | null;
+      };
+      setMetaAdsStatus({
+        configured: Boolean(data.configured),
+        autoSync: Boolean(data.autoSync),
+        accountIdMasked: data.accountIdMasked ?? null,
+        lookbackDays: Number(data.lookbackDays) || 7,
+        lastSync: data.lastSync ?? null,
+      });
+    } catch {}
+  }, [BASE, adminTenantId, isPrimary]);
+
+  const handleSyncMetaAds = React.useCallback(async () => {
+    setMetaAdsSyncing(true);
+    try {
+      const res = await fetch(`${BASE}/api/admin/meta-ads/sync`, {
+        method: "POST",
+        headers: authHeaders() as HeadersInit,
+      });
+      const data = await res.json().catch(() => null) as { message?: string } | null;
+      if (!res.ok) {
+        toast.error(data?.message || "Não foi possível atualizar o gasto do Facebook.");
+        return;
+      }
+      toast.success("Gasto do Facebook atualizado.");
+      fetchFinancialSummary();
+      fetchMonthNetRevenue();
+      fetchMarketingExpenses();
+      void fetchMetaAdsStatus();
+    } catch {
+      toast.error("Não foi possível atualizar o gasto do Facebook.");
+    } finally {
+      setMetaAdsSyncing(false);
+    }
+  }, [BASE, fetchFinancialSummary, fetchMarketingExpenses, fetchMetaAdsStatus, fetchMonthNetRevenue]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const webhookUrl  = `${window.location.origin}${BASE}/api/webhook/pix`;
@@ -7159,6 +7217,7 @@ export default function Admin() {
   // Atualizar junto com stats (must be before the early return to respect Rules of Hooks)
   React.useEffect(() => { if (authChecked) fetchFinancialSummary(); }, [authChecked, statsDateFrom, statsDateTo, statsSeller, fetchFinancialSummary]);
   React.useEffect(() => { if (authChecked) fetchMarketingExpenses(); }, [authChecked, fetchMarketingExpenses]);
+  React.useEffect(() => { if (authChecked) void fetchMetaAdsStatus(); }, [authChecked, fetchMetaAdsStatus]);
   React.useEffect(() => { if (authChecked) fetchMonthNetRevenue(); }, [authChecked, fetchMonthNetRevenue]);
   React.useEffect(() => {
     if (!authChecked) return;
@@ -12365,6 +12424,25 @@ export default function Admin() {
               <div>
                 <p className="text-xs font-semibold text-rose-700 uppercase tracking-wide">Despesas</p>
                 <p className="text-sm text-rose-700/80">Cadastre os gastos de marketing. A lista mostra tudo que foi salvo. O gasto e o líquido do período seguem o De/até da Visão Geral.</p>
+                {isPrimary && adminTenantId === "tenant_loja1" ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 rounded-xl border-rose-200 text-rose-800 hover:bg-rose-100"
+                      disabled={metaAdsSyncing}
+                      onClick={() => { void handleSyncMetaAds(); }}
+                    >
+                      {metaAdsSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                      <span className="ml-2">Atualizar agora</span>
+                    </Button>
+                    <p className="text-xs text-rose-700/70">
+                      {metaAdsStatus?.configured
+                        ? `Conta ${metaAdsStatus.accountIdMasked || "de anúncio"} · últimos ${metaAdsStatus.lookbackDays} dias${metaAdsStatus.autoSync ? "" : " · automático desligado"}`
+                        : "Gasto do Facebook da conta de anúncio"}
+                    </p>
+                  </div>
+                ) : null}
               </div>
               <div className="text-right">
                 <p className="text-xs text-rose-700/70 uppercase tracking-wide">Total registrado</p>
@@ -12484,6 +12562,9 @@ export default function Admin() {
                             </div>
                             <div className="flex flex-col items-end gap-2 shrink-0">
                               <span className="text-sm font-semibold text-red-700 whitespace-nowrap">{formatCurrency(Number(item.amount) || 0)}</span>
+                              {isAutomaticMarketingExpenseId(item.id) ? (
+                                <p className="text-[11px] text-rose-700/70 text-right">Atualizado pela conta de anúncio</p>
+                              ) : (
                               <div className="flex gap-2">
                                 <Button
                                   type="button"
@@ -12523,6 +12604,7 @@ export default function Admin() {
                                   <span className="ml-1">Remover</span>
                                 </Button>
                               </div>
+                              )}
                             </div>
                           </div>
                           {windows ? (

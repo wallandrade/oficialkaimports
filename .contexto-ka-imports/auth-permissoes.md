@@ -1,12 +1,13 @@
 # Auth e permissões — KA Imports
 
-> **Última atualização:** 2026-11-28
+> **Última atualização:** 2026-11-29
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-11-29 | Gasto da Meta só o admin principal da loja 1 | `GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync` usam `requirePrimaryAdmin` e recusam outra loja. `PATCH` e `DELETE` de id `meta-ads-…` ou `yury-meta-ads:` respondem 409 antes de gravar | A lista e o cadastro manual de despesas continuam com `requireAdminAuth`. Seller-scoped e filial não disparam o pull |
 | 2026-11-28 | Widgets da vitrine respeitam a senha do site | `useStorefrontWidgetsAllowed` fica falso na tela “Acesso Restrito” e enquanto `site` ainda é desconhecido. Rota isenta e `ka_site_unlocked` continuam liberando na hora | Não é login de admin nem de cliente. `PaymentPasswordGate` segue separado |
 | 2026-11-28 | Sessão admin não entra mais pela query | `ADMIN_ALLOW_QUERY_TOKEN` padrão `false`. Bearer e cookie seguem. `CHECKOUT_TOKEN_SECRET` vazio impede o boot | Login, seller-scoped e o token de convidado |
 | 2026-11-24 | Quadro Envio Shopee marca enviado com a sessão do pedido | `PATCH /api/admin/orders/:id/shopee-board-sent` exige `requireAdminAuth`. Sem sessão: 401. Seller sem slug: 403. O pedido passa por `loadShopeeRouteOrder` (loja e, no seller-scoped, o vendedor). Outra loja ou outro vendedor: 404 | O crédito da carteira continua só com `hasGlobalAccess`. O `PATCH /enviado` e o inbound do n8n seguem |
@@ -66,6 +67,7 @@ Código > memória > tipagens.
 - Boot: `ensureRuntimeSchema` cria `admin_seller_scopes` se faltar e acrescenta `order_events.actor_admin_user_id` e `admin_sessions.admin_user_id` se faltarem. Não apaga linha. Rollback do código pode deixar essas colunas. Evento antigo fica legível, com id de autor vazio. Não há autoria retroativa.
 - Middleware: `requireAdminAuth`; subset: `requirePrimaryAdmin`.
 - Brevo (`/api/admin/brevo/config` e `/sync-customers`): só `requirePrimaryAdmin`. Não basta `hasGlobalAccess`. A chave é global; o sync só exporta cliente e pedido da loja 1 (inclui `tenant_id` vazio legado).
+- Gasto Facebook da Meta (`GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync`): só `requirePrimaryAdmin` com sessão da loja 1. Outra loja responde 403. A gravação é sempre `tenant_loja1`. `PATCH` e `DELETE` de linha automática (`meta-ads-{conta}-AAAA-MM-DD` ou `yury-meta-ads:AAAA-MM-DD`) respondem 409. O cadastro manual continua em `requireAdminAuth`.
 - `GET /api/admin/users` (primary): cada usuário traz `tenantId`, `tenantName` e `sellerAccess`. A loja é a mesma do login (`lib/admin-tenant-pick.ts`): owner fora de `tenant_loja1`, senão qualquer vínculo fora da loja 1, senão loja 1. O backfill que liga todo admin à loja 1 não coloca a filial na lista da loja padrão. A aba Usuários mostra dois blocos: **Loja padrão** e **Lojas filiais** (agrupadas pelo nome). O vínculo de vendedor continua na linha. `POST /api/admin/users` continua criando usuário sem vínculo de filial.
 - EnvioEcom (cotar/criar/etiqueta/config/accounts/shipment-item-name): `hasGlobalAccess` (primary e admin de filial). Seller-scoped recebe 403. GET accounts mascara token/e-mail. POST/PUT/DELETE da Conta da loja e das extras no próprio tenant; não apaga/edita `id=env`. Apagar a Conta da loja tira token, e-mail e senha; o CEP de origem permanece. Board `tracking-board` lista/sync com filtro de `sellerCode` se não for global.
 - Extrato OFX (`POST /api/admin/bank-statement/analyze|apply|clear`) e histórico (`GET /api/admin/bank-deposits`): `requireAdminAuth`; filtra `tenantId`; seller-scoped só pedidos do próprio `sellerCode`. Não exige primary. `clear` não altera `paid`.
