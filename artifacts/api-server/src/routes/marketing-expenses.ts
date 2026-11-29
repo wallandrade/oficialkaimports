@@ -2,10 +2,51 @@ import { Router, type IRouter } from "express";
 import crypto from "crypto";
 import { and, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import { db, marketingExpensesTable } from "@workspace/db";
-import { getAdminScope, requireAdminAuth } from "./admin-auth";
+import { getAdminScope, requireAdminAuth, requirePrimaryAdmin } from "./admin-auth";
+import { metaAdsManualEditConflict } from "../lib/meta-ads";
+import { getMetaAdsPublicStatus, runMetaAdsSync } from "../lib/meta-ads-direct-sync";
 import { DEFAULT_TENANT_ID } from "../lib/tenant-context";
 
 const router: IRouter = Router();
+
+function rejectAutomaticMetaAdsEdit(id: string, res: { status: (code: number) => { json: (body: unknown) => void } }): boolean {
+  const conflict = metaAdsManualEditConflict(id);
+  if (!conflict) return false;
+  res.status(conflict.status).json({ error: conflict.error, message: conflict.message });
+  return true;
+}
+
+function metaAdsStoreAllowed(req: Parameters<typeof getAdminScope>[0], res: { status: (code: number) => { json: (body: unknown) => void } }): boolean {
+  const scope = getAdminScope(req);
+  if (!scope || scope.tenantId !== DEFAULT_TENANT_ID) {
+    res.status(403).json({ error: "FORBIDDEN", message: "A conta de anúncio é da loja principal." });
+    return false;
+  }
+  return true;
+}
+
+router.get("/admin/meta-ads", requirePrimaryAdmin, (req, res) => {
+  if (!metaAdsStoreAllowed(req, res)) return;
+  res.json(getMetaAdsPublicStatus());
+});
+
+router.post("/admin/meta-ads/sync", requirePrimaryAdmin, async (req, res) => {
+  if (!metaAdsStoreAllowed(req, res)) return;
+  const result = await runMetaAdsSync();
+  if (!result.ok && result.code === "NOT_CONFIGURED") {
+    res.status(400).json({ error: "NOT_CONFIGURED", message: result.message });
+    return;
+  }
+  if (!result.ok && result.code === "BUSY") {
+    res.status(409).json({ error: "BUSY", message: result.message });
+    return;
+  }
+  if (!result.ok) {
+    res.status(502).json({ error: "META_ADS_ERROR", message: result.message });
+    return;
+  }
+  res.json(result);
+});
 
 function buildMarketingExpensesTenantWhere(tenantId: string) {
   if (tenantId === DEFAULT_TENANT_ID) {
@@ -191,6 +232,7 @@ router.patch("/admin/marketing-expenses/:id", requireAdminAuth, async (req, res)
       res.status(400).json({ error: "INVALID_INPUT", message: "ID inválido." });
       return;
     }
+    if (rejectAutomaticMetaAdsEdit(id, res)) return;
 
     const expenseStartDateRaw = String(req.body?.expenseStartDate ?? req.body?.expenseDate ?? "").trim();
     const expenseEndDateRaw = String(req.body?.expenseEndDate ?? req.body?.expenseDate ?? "").trim();
@@ -283,6 +325,7 @@ router.delete("/admin/marketing-expenses/:id", requireAdminAuth, async (req, res
       res.status(400).json({ error: "INVALID_INPUT", message: "ID inválido." });
       return;
     }
+    if (rejectAutomaticMetaAdsEdit(id, res)) return;
 
     const conditions = [eq(marketingExpensesTable.id, id)];
     const tenantId = scope.tenantId || DEFAULT_TENANT_ID;

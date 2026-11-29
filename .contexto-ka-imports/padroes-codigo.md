@@ -1,12 +1,13 @@
 # Padrões de código — KA Imports
 
-> **Última atualização:** 2026-11-28
+> **Última atualização:** 2026-11-29
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-11-29 | Anti-padrão: puxar o Facebook da Yury e da Meta no mesmo boot, ou logar o token | Com `META_ADS_*` válido o job antigo não sobe. Rede, 401 e JSON inválido não zeram a janela. O log leva a conta mascarada | O pull da Yury continua só sem essas envs. Lançamento manual não entra no id automático |
 | 2026-11-28 | Anti-padrão: widget global irmão do `SitePasswordGate` | Prova social e relâmpago ficam dentro do gate e só montam com `shouldMountStorefrontWidgets`. O draw não roda na tela de senha | Checkout, admin, KYC, pagamento e corrigir entrega continuam isentos |
 | 2026-11-28 | Anti-padrão: reler a liberação pelo settings público, ou aplicar um `is-protected` atrasado | Depois do save, a releitura é só `GET /api/admin/settings`. Se falhar, o mapa público não substitui a tela e não há toast de sucesso. O card zera o status até a consulta mais nova voltar | O fallback público ao abrir a aba Configurações |
 | 2026-11-28 | Anti-padrão: salvar a liberação do site em paralelo, ou deixar residual de `tenant_settings` ganhar da loja 1 | Desligar espera o interruptor e depois a data e a mensagem. Ligar espera a data e a mensagem antes do interruptor. O toggle não reidrata quando outra chave muda. `deleteSetting` confere `res.ok`. A leitura prefere `tenant_loja1` | Filial e o helper de settings da EnvioEcom |

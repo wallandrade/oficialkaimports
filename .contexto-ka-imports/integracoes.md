@@ -1,12 +1,13 @@
 # Integrações externas — KA Imports
 
-> **Última atualização:** 2026-11-28
+> **Última atualização:** 2026-11-29
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-11-29 | Gasto Facebook da conta C2 sai direto da Meta | Com `META_ADS_ACCESS_TOKEN` e `META_ADS_ACCOUNT_ID`, o job lê `insights` `spend` na Graph `v21.0` (`time_increment=1`) e grava `marketing_expenses` em `tenant_loja1`, canal `Facebook`, id `meta-ads-{conta}-AAAA-MM-DD`. O pull antigo `yury-meta-ads:` não roda junto. Dia zero apaga só a linha automática. 401, rede e JSON inválido não apagam. `PATCH` e `DELETE` desses ids respondem 409. O log não leva o token | Sem essas envs, o pull da Yury continua. Lançamento manual, Visão Geral e `tenant_fh-imports`. Sem coluna nova |
 | 2026-11-28 | Backup diário também espelha a mídia e avisa na Z-API | `db-backup-r2.mjs` continua o comando do cron. Faz o dump e, mesmo se ele falhar, o espelho `media/`. No início grava `backup_last_status` `running`; no fim, `ok` ou `failed`. Falha pega o claim `backup_alert_last_date` e manda `send-text`. A API não avisa com `running` de hoje há menos de 3 h. Depois disso avisa travado. O claim é um `INSERT ... ON DUPLICATE KEY UPDATE`: só envia quem muda a linha, no máximo 3 tentativas se nenhum telefone receber | Não apaga objeto no destino. Não entra na fila `whatsapp_outbound_queue` nem no n8n. `run_command` do job igual. Lifecycle do bucket e a env `BACKUP_ALERT_PHONES` não foram alterados daqui |
 | 2026-11-28 | Inbound do atendimento lê o token no header | `x-whatsapp-support-token` autentica `POST /api/whatsapp/support/inbound`. `?token=` só se `WHATSAPP_WEBHOOK_ALLOW_QUERY_TOKEN` não for `false` (padrão `true`) | O corpo, o menu e o token `N8N_WHATSAPP_SUPPORT_TOKEN`. A URL na Z-API não muda neste código |
 | 2026-11-24 | Atendimento da Rota Shopee ignora conversa e comprovante | `supportMessageHasShopeeId` no começo de `handleShopeeOnSupportMessage` e de `executeShopeeRouteInbound`. Sem ID de verdade, o menu segue e não grava revisão. O quadro marca enviado em `PATCH /api/admin/orders/:id/shopee-board-sent` sem WhatsApp e sem estoque | `POST /api/integrations/shopee-route/inbound` continua com o mesmo header e o mesmo JSON. Modo n8n, fila de 10 min e instância `ZAPI_MAIN_*` iguais. ID válido no POST ainda grava |
@@ -242,10 +243,20 @@ Código > memória. Não reintroduzir providers antigos sem evidência.
 - `saiu_sem_abater` grava `label_stock_waived_at` no pedido ou no pacote. A linha sai da lista e o estoque não muda. Não preenche `inventory_exited_pools` nem `inventory_reserved`.
 - Repetir o mesmo resultado responde 200 `alreadyApplied: true`. O outro resultado, depois que a marca existe, responde 409 `RESULT_CONFLICT`. Etiqueta que não está na lista: 404 `LABEL_NOT_FOUND`. O histórico do pedido grava `label_stock_exited` ou `label_stock_waived`, ator `yury`.
 
-## Gasto Facebook (Yury → KA)
+## Gasto Facebook (Meta → KA)
 
-- A Yury lê a conta de anúncio C2. Este repo não cria app na Meta e não guarda token do Facebook.
-- Job no boot (~20s) e a cada 60 min, se existir `YURY_META_ADS_SYNC_TOKEN`. Sem a variável, o job fica parado. A senha não vai para o site.
+- A conta C2 (`act_1521206119841614`, BRL, `America/Sao_Paulo`) entra direto da Graph API. Envs: `META_ADS_ACCESS_TOKEN` (pelo menos 20 caracteres) e `META_ADS_ACCOUNT_ID` (com ou sem `act_`). Opcionais: `META_ADS_LOOKBACK_DAYS` (1 a 31, padrão 7), `META_ADS_SYNC_INTERVAL_MS` (padrão 60 min, mínimo 15 min) e `META_ADS_AUTO_SYNC=0` para desligar só o automático. O botão **Atualizar agora** continua.
+- Com as duas envs válidas, o job antigo da Yury não sobe e `pullYuryMetaAdsSpend` não grava. Sem elas, o comportamento antigo permanece (`YURY_META_ADS_SYNC_TOKEN`, id `yury-meta-ads:AAAA-MM-DD`).
+- Job no processo da API, cerca de 60 s depois do boot e depois a cada intervalo. Consulta `GET https://graph.facebook.com/v21.0/act_{conta}` (`name,currency,timezone_name`) e `.../insights` com `fields=spend,date_start,date_stop`, `level=account`, `time_increment=1`. O token vai no header `Authorization`. Moeda diferente de BRL ou fuso diferente de `America/Sao_Paulo` não grava.
+- A Graph pagina e omite dia com zero. O código segue `paging.next` só em `https://graph.facebook.com`. Dia ausente na janela vale 0. Dia repetido fica com um valor só.
+- Cada dia vira uma despesa em `marketing_expenses`, loja `tenant_loja1`, sem seller, canal `Facebook`, id `meta-ads-{conta}-AAAA-MM-DD`. O dia é `America/Sao_Paulo` (`-03:00`). Insere, atualiza se o valor (ou o texto automático) mudou e apaga a linha automática se o dia foi a zero. Se existir `yury-meta-ads:AAAA-MM-DD` no mesmo dia e na mesma loja, grava o id novo e apaga o antigo. Lançamento manual e linha de outro tenant, inclusive `tenant_fh-imports`, não mudam. Fora da janela, nada é apagado.
+- Rede, 401 e JSON inválido não apagam e não zeram. O log mostra a conta mascarada (`act_••••1614`) e não o token.
+- Admin principal da loja 1: `GET /api/admin/meta-ads` (status, sem token) e `POST /api/admin/meta-ads/sync` (Atualizar agora). Aba **Despesas** tem o botão. `PATCH` e `DELETE` em id `meta-ads-…` ou `yury-meta-ads:` respondem 409.
+
+## Gasto Facebook antigo (Yury → KA)
+
+- Só roda quando `META_ADS_ACCESS_TOKEN` e `META_ADS_ACCOUNT_ID` não estão válidos.
+- Job no boot (~20 s) e a cada 60 min, se existir `YURY_META_ADS_SYNC_TOKEN`. Sem a variável, o job fica parado. A senha não vai para o site.
 - Chamada: `GET {YURY_API_BASE}/api/integrations/meta-ads/spend`. A base é o domínio (`https://api.yury-imports.com`), sem `/api` no final. Header `Authorization: Bearer`. Sem `dateFrom`/`dateTo`: últimos 7 dias.
 - Cada dia vira uma despesa em `marketing_expenses`, loja `tenant_loja1`, sem seller, canal `Facebook`, id `yury-meta-ads:AAAA-MM-DD`, dia em `America/Sao_Paulo`. Valor novo no mesmo dia substitui. Observação: `Importado da Yury (conta C2)`.
 - Dentro de `since` e `until`, todo dia vem na lista. `amount: 0` apaga só essa linha. Dia de fora da janela não é apagado. Gasto manual de Facebook (outro id) não é alterado.
