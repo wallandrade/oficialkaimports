@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { useRoute } from "wouter";
+import { rememberSellerFromLink } from "@/lib/utils";
 import { useGetProducts } from "@workspace/api-client-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProductCard } from "@/components/product/ProductCard";
@@ -44,6 +45,12 @@ function hasOffer(product: any): boolean {
 export default function OffersPage() {
   const { data, isLoading } = useGetProducts();
   const isPharma = isPharmaCompactPreset(useStoreThemePreset());
+  const [sellerMatch, sellerParams] = useRoute("/:seller/ofertas");
+  const [defaultMatch] = useRoute("/ofertas");
+  const sellerSlug = sellerMatch ? sellerParams?.seller?.toLowerCase() : undefined;
+  const sellerLinkMemory = useRef<string | null>(null);
+  // Grava o vendedor neste render, antes do layout. Slug vazio não apaga.
+  sellerLinkMemory.current = rememberSellerFromLink(sellerSlug, sellerLinkMemory.current);
 
   const products = useMemo(() => {
     if (Array.isArray(data)) return data;
@@ -62,10 +69,6 @@ export default function OffersPage() {
     });
   }, [products]);
 
-  const [sellerMatch, sellerParams] = useRoute("/:seller/ofertas");
-  const [defaultMatch] = useRoute("/ofertas");
-
-  const sellerSlug = sellerMatch ? sellerParams?.seller?.toLowerCase() : undefined;
   const catalogHref = sellerSlug ? `/${encodeURIComponent(sellerSlug)}` : "/";
 
   return (
