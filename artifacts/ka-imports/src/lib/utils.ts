@@ -68,6 +68,21 @@ export function setSellerContext(slug: string): void {
   }
 }
 
+/**
+ * Grava o slug do link durante o render, antes dos filhos.
+ * O último slug não vazio vale. Vazio não apaga o que já estava.
+ * A validação fica em `setSellerContext` (trim e minúsculas). Não há prazo.
+ */
+export function rememberSellerFromLink(
+  slug: string | null | undefined,
+  already: string | null,
+): string | null {
+  const seller = (slug ?? "").toLowerCase();
+  if (!seller || already === seller) return already;
+  setSellerContext(seller);
+  return seller;
+}
+
 export function getActiveSellerCode(): string {
   try {
     return normalizeSellerSlug(

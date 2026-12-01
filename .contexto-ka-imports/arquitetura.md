@@ -1,12 +1,13 @@
 # Arquitetura — KA Imports
 
-> **Última atualização:** 2026-11-28
+> **Última atualização:** 2026-12-01
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-01 | Link do vendedor em ofertas e categoria | `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) gravam o slug no render com `rememberSellerFromLink`, antes de qualquer `return`. As outras rotas `/:seller` já gravavam | API, rodízio e a Home |
 | 2026-11-28 | Widgets globais dentro do gate da senha | `AppInner` monta `SocialProofWidget` e `FlashOfferHost` como filhos do `SitePasswordGate`. O contexto só libera com `shouldMountStorefrontWidgets` (`src/lib/site-widget-access.ts`) | `PaymentPasswordGate`. A vitrine ainda aparece enquanto o GET carrega, como antes. Toaster continua fora |
 | 2026-11-28 | Leitura de `tenant_settings` da loja 1 prefere a linha exata | `mergeTenantSettingRows` em `getTenantSettingsMap` de `routes/settings.ts`. Upsert da loja 1 apaga residual `NULL`/`''` da mesma chave depois de gravar `tenant_loja1` e o espelho em `site_settings`. O admin da liberação espera cada PUT/DELETE e consulta `GET /api/is-protected` | O `getTenantSettingsMap` de `envioecom-config.ts`. Filiais. `DELETE` da setting continua apagando a linha exata e o residual. Esta linha não mexe no boot |
 | 2026-11-28 | Bundle da API não descarta o init do zod 4 | `artifacts/api-server/build.ts` passa `ignoreAnnotations: true` no esbuild. O Nixpacks continua gerando `dist/index.cjs`. O CI sobe esse arquivo e espera `GET /api/healthz` 200 (`.github/smoke-api-boot.mjs`, `if: always()`). Script: `pnpm --filter @workspace/api-server smoke:boot` | Minify, externals e o filtro do Nixpacks. Env e o app na DigitalOcean não foram alterados daqui |
@@ -175,6 +176,7 @@ Monorepo **pnpm workspaces** + TypeScript.
 ## Frontend
 
 - Rotas: `artifacts/ka-imports/src/App.tsx` (wouter). Com manutenção ligada, `App` só monta o `WouterRouter`; `AppOrMaintenance` mostra `MaintenancePage` em qualquer rota que não seja `/admin` ou `/admin/*`. `/admin` continua `QueryClientProvider` + `AppInner`. A tela lê `site_name` e `logo` do `localStorage` `siteSettings` (sem API). Sem logo, a loja principal mostra o wordmark de `/brand/ka/header.svg`; as outras continuam no `BrandLoader`.
+- Link `/:seller`: `SellerPage`, `SellerCheckoutPage` e `ProductDetail` gravam `sellerCode` no render. `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) fazem o mesmo com `rememberSellerFromLink`, antes de qualquer `return`. Slug vazio não apaga. Não há TTL. A Home não mexe nessa chave.
 - Marca: `src/lib/store-logo.ts`. Header, checkout, rodapé, login e manutenção usam `logo` do admin quando existe. Sem ele, só `tenant_loja1` usa o wordmark. Tema `editorial_noir` usa `header-on-dark.svg`. Favicon da aba: `public/tenant-branding.js` (loja 1 → `/brand/ka/favicon.svg` + png 32, apple-touch 180 e manifest; filial → `/favicon.svg`).
 - Manutenção desligada: `MAINTENANCE_MODE_DEFAULT = false` em `src/lib/maintenance.ts` **e** `MAINTENANCE_MODE = false` em `public/tenant-branding.js`. Para ligar de novo, os dois voltam a `true` no mesmo redeploy. `VITE_MAINTENANCE=0` ou `=1` só vale no bundle do Vite; o script público continua no próprio flag.
 - Home: o banner de cima continua primeiro. `HomeHero` entra logo abaixo só na loja 1 com `pharma_compact` e a query limpa, antes das vitrines. Monta o card com o catálogo público já pedido por `useGetProducts` (tenant do domínio). O card grande prefere Tirzepatida ou Retatrutida; sem as duas à venda com foto, usa o mais vendido de qualquer categoria. Sem rota nova. Filial sem preset usa o tema `default`.
