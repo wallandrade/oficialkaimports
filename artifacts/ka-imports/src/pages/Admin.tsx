@@ -3,7 +3,9 @@ import {
   SHIP_QUEUE_COPY_HEADING,
   buildShipQueueCopyText,
   isMotoboyDashboardOrder,
+  isShopeeRouteCustomerNotified,
   isWaitingDashboardShipment,
+  shipQueueSellerLabel,
   splitShipQueueOrders,
 } from "@/lib/ship-queue-columns";
 import { AdminFlashOffersPanel } from "@/components/admin/AdminFlashOffersPanel";
@@ -12,8 +14,17 @@ import { ShopeeRouteBadge, ShopeeRouteOrderControls, ShopeeRouteSettingsCard } f
 import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
 import { WhatsappRecoveryPanel } from "@/components/admin/WhatsappRecoveryPanel";
 import { WhatsAppGroupCampaignCard } from "@/components/admin/WhatsAppGroupCampaignCard";
+import { WhatsAppGroupModerationCard } from "@/components/admin/WhatsAppGroupModerationCard";
 import { orderToPostPaymentText } from "@/lib/post-payment-message";
 import { storeNotificationIcon } from "@/lib/store-logo";
+import {
+  SITE_PASSWORD_ACTIVE_LABEL,
+  SITE_PASSWORD_RELEASED_LABEL,
+  SITE_RELEASE_SCHEDULED_LABEL,
+  sitePasswordCardStatus,
+  siteReleaseSaveSteps,
+  siteReleaseScheduleActive,
+} from "@/lib/site-password-status";
 import { settleOrderEdit } from "@/lib/order-edit-settlement";
 import {
   emptyVariantGroupDraft,
@@ -125,6 +136,10 @@ function authHeaders() {
   return token
     ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
     : { "Content-Type": "application/json" };
+}
+
+function isAutomaticMarketingExpenseId(id: string): boolean {
+  return /^meta-ads-\d{5,20}-\d{4}-\d{2}-\d{2}$/.test(id) || /^yury-meta-ads:\d{4}-\d{2}-\d{2}$/.test(id);
 }
 
 function normalizeHexColor(value: string): string {
@@ -2337,6 +2352,7 @@ export default function Admin() {
   const [shipQueueOrders, setShipQueueOrders] = useState<AdminOrder[]>([]);
   const [shipQueueReady, setShipQueueReady] = useState(false);
   const [shippingViaSavingId, setShippingViaSavingId] = useState<string | null>(null);
+  const [shopeeBoardSentId, setShopeeBoardSentId] = useState<string | null>(null);
   const [charges, setCharges] = useState<CustomCharge[]>([]);
   const [sellerAllOrders, setSellerAllOrders] = useState<AdminOrder[]>([]);
   const [sellerAllCharges, setSellerAllCharges] = useState<CustomCharge[]>([]);
@@ -2370,6 +2386,14 @@ export default function Admin() {
   const [marketingExpensesSubmitting, setMarketingExpensesSubmitting] = useState(false);
   const [marketingExpenseDeletingId, setMarketingExpenseDeletingId] = useState<string | null>(null);
   const [marketingExpensesLoading, setMarketingExpensesLoading] = useState(false);
+  const [metaAdsSyncing, setMetaAdsSyncing] = useState(false);
+  const [metaAdsStatus, setMetaAdsStatus] = useState<{
+    configured: boolean;
+    autoSync: boolean;
+    accountIdMasked: string | null;
+    lookbackDays: number;
+    lastSync: { at: string; ok: boolean; message: string | null } | null;
+  } | null>(null);
   const [marketingExpenseLedger, setMarketingExpenseLedger] = useState<{
     items: Array<{
       id: string;
@@ -3291,6 +3315,52 @@ export default function Admin() {
     }
   }, [BASE, fetchFinancialSummary, fetchMonthNetRevenue, fetchMarketingExpenses, marketingExpenseEditingId]);
 
+  const fetchMetaAdsStatus = React.useCallback(async () => {
+    if (!isPrimary || adminTenantId !== "tenant_loja1") return;
+    try {
+      const res = await fetch(`${BASE}/api/admin/meta-ads`, { headers: authHeaders() as HeadersInit });
+      if (!res.ok) return;
+      const data = await res.json() as {
+        configured?: boolean;
+        autoSync?: boolean;
+        accountIdMasked?: string | null;
+        lookbackDays?: number;
+        lastSync?: { at: string; ok: boolean; message: string | null } | null;
+      };
+      setMetaAdsStatus({
+        configured: Boolean(data.configured),
+        autoSync: Boolean(data.autoSync),
+        accountIdMasked: data.accountIdMasked ?? null,
+        lookbackDays: Number(data.lookbackDays) || 7,
+        lastSync: data.lastSync ?? null,
+      });
+    } catch {}
+  }, [BASE, adminTenantId, isPrimary]);
+
+  const handleSyncMetaAds = React.useCallback(async () => {
+    setMetaAdsSyncing(true);
+    try {
+      const res = await fetch(`${BASE}/api/admin/meta-ads/sync`, {
+        method: "POST",
+        headers: authHeaders() as HeadersInit,
+      });
+      const data = await res.json().catch(() => null) as { message?: string } | null;
+      if (!res.ok) {
+        toast.error(data?.message || "Não foi possível atualizar o gasto do Facebook.");
+        return;
+      }
+      toast.success("Gasto do Facebook atualizado.");
+      fetchFinancialSummary();
+      fetchMonthNetRevenue();
+      fetchMarketingExpenses();
+      void fetchMetaAdsStatus();
+    } catch {
+      toast.error("Não foi possível atualizar o gasto do Facebook.");
+    } finally {
+      setMetaAdsSyncing(false);
+    }
+  }, [BASE, fetchFinancialSummary, fetchMarketingExpenses, fetchMetaAdsStatus, fetchMonthNetRevenue]);
+
   const unreadCount = notifications.filter((n) => !n.read).length;
   const webhookUrl  = `${window.location.origin}${BASE}/api/webhook/pix`;
 
@@ -3899,15 +3969,16 @@ export default function Admin() {
     finally { setProductsLoading(false); }
   }, [handleUnauthorized]);
 
-  const fetchSettings = useCallback(async () => {
+  const fetchSettings = useCallback(async (options?: { adminOnly?: boolean }): Promise<boolean> => {
     try {
       const res = await fetch(`${BASE}/api/admin/settings`, { headers: authHeaders() });
-      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.status === 401) { handleUnauthorized(); return false; }
       if (res.ok) {
         const data = await res.json() as Record<string, string>;
         setSettings(data);
-        return;
+        return true;
       }
+      if (options?.adminOnly) return false;
 
       // Fallback to public endpoint if admin endpoint is temporarily unavailable.
       const publicRes = await fetch(`${BASE}/api/settings`);
@@ -3916,6 +3987,7 @@ export default function Admin() {
         setSettings(data);
       }
     } catch { /* ignore */ }
+    return false;
   }, [handleUnauthorized]);
 
   const fetchTenants = useCallback(async () => {
@@ -5319,36 +5391,42 @@ export default function Admin() {
     finally { setSettingsLoading((p) => ({ ...p, [key]: false })); }
   }, []);
 
-  const deleteSetting = useCallback(async (key: string) => {
+  const deleteSetting = useCallback(async (key: string, options?: { quiet?: boolean }): Promise<boolean> => {
     setSettingsLoading((p) => ({ ...p, [key]: true }));
     try {
-      await fetch(`${BASE}/api/admin/settings/${key}`, { method: "DELETE", headers: authHeaders() });
+      const res = await fetch(`${BASE}/api/admin/settings/${key}`, { method: "DELETE", headers: authHeaders() });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({} as { message?: string }));
+        toast.error(data.message || "Erro ao remover.");
+        return false;
+      }
       setSettings((p) => { const n = { ...p }; delete n[key]; return n; });
 
       if (
-        key === "envioecom_checkout_carrier_priority"
-        || key === "shipping_queue_manual_enabled"
-        || key === "shipping_queue_manual_hours"
-        || key === "site_release_enabled"
-        || key === "site_release_at"
-        || key === "site_release_message"
+        key !== "envioecom_checkout_carrier_priority"
+        && key !== "shipping_queue_manual_enabled"
+        && key !== "shipping_queue_manual_hours"
+        && key !== "site_release_enabled"
+        && key !== "site_release_at"
+        && key !== "site_release_message"
       ) {
-        toast.success("Configuração removida.");
-        return;
+        try {
+          const cached = JSON.parse(localStorage.getItem("siteSettings") || "{}") as Record<string, string>;
+          const next = { ...cached };
+          delete next[key];
+          localStorage.setItem("siteSettings", JSON.stringify(next));
+          window.dispatchEvent(new CustomEvent("ka-site-settings-updated", { detail: next }));
+        } catch {
+          // ignore storage issues
+        }
       }
 
-      try {
-        const cached = JSON.parse(localStorage.getItem("siteSettings") || "{}") as Record<string, string>;
-        const next = { ...cached };
-        delete next[key];
-        localStorage.setItem("siteSettings", JSON.stringify(next));
-        window.dispatchEvent(new CustomEvent("ka-site-settings-updated", { detail: next }));
-      } catch {
-        // ignore storage issues
-      }
-
-      toast.success("Configuração removida.");
-    } catch { toast.error("Erro ao remover."); }
+      if (!options?.quiet) toast.success("Configuração removida.");
+      return true;
+    } catch {
+      toast.error("Erro ao remover.");
+      return false;
+    }
     finally { setSettingsLoading((p) => ({ ...p, [key]: false })); }
   }, []);
 
@@ -5631,6 +5709,55 @@ export default function Admin() {
       void fetchRaffleRanking(raffleId);
     } catch {
       toast.error("Erro ao aprovar pagamento.");
+    } finally {
+      setRaffleApprovingReservationId(null);
+    }
+  }, [fetchRaffleRanking, handleUnauthorized]);
+
+  const forceRaffleReservationPayment = useCallback(async (raffleId: string, reservation: AdminRaffleReservation) => {
+    const expired = reservation.status === "expired" || reservation.isExpired;
+    if (!expired || reservation.status === "paid") {
+      toast.error("Só é possível forçar o pagamento de uma reserva expirada.");
+      return;
+    }
+
+    const numbersLabel = reservation.numbers.join(", ");
+    const confirmed = window.confirm(
+      `Forçar o pagamento de ${reservation.clientName}? Números ${numbersLabel}, valor ${formatCurrency(Number(reservation.totalAmount))}. Isso só funciona se esses números ainda estiverem livres.`,
+    );
+    if (!confirmed) return;
+
+    setRaffleApprovingReservationId(reservation.id);
+    try {
+      const res = await fetch(`${BASE}/api/admin/raffles/${raffleId}/reservations/${reservation.id}/mark-paid`, {
+        method: "PATCH",
+        headers: authHeaders(),
+        body: JSON.stringify({ force: true }),
+      });
+
+      if (res.status === 401) { handleUnauthorized(); return; }
+
+      const data = await res.json().catch(() => ({} as { message?: string; error?: string; conflictNumbers?: number[]; paidSource?: string | null }));
+      if (!res.ok) {
+        const conflictNumbers = Array.isArray(data.conflictNumbers) ? data.conflictNumbers : [];
+        if (res.status === 409 && conflictNumbers.length > 0) {
+          toast.error(`Não foi possível forçar o pagamento. Números em conflito: ${conflictNumbers.join(", ")}.`);
+          return;
+        }
+        toast.error(data.message || "Erro ao forçar pagamento.");
+        return;
+      }
+
+      const paidSource = data.paidSource === "pix" ? "pix" : "manual";
+      setRaffleReservations((prev) => prev.map((rv) =>
+        rv.id === reservation.id
+          ? { ...rv, status: "paid", isExpired: false, paidSource }
+          : rv,
+      ));
+      toast.success("Pagamento forçado. Os números ficam pagos.");
+      void fetchRaffleRanking(raffleId);
+    } catch {
+      toast.error("Erro ao forçar pagamento.");
     } finally {
       setRaffleApprovingReservationId(null);
     }
@@ -7090,6 +7217,7 @@ export default function Admin() {
   // Atualizar junto com stats (must be before the early return to respect Rules of Hooks)
   React.useEffect(() => { if (authChecked) fetchFinancialSummary(); }, [authChecked, statsDateFrom, statsDateTo, statsSeller, fetchFinancialSummary]);
   React.useEffect(() => { if (authChecked) fetchMarketingExpenses(); }, [authChecked, fetchMarketingExpenses]);
+  React.useEffect(() => { if (authChecked) void fetchMetaAdsStatus(); }, [authChecked, fetchMetaAdsStatus]);
   React.useEffect(() => { if (authChecked) fetchMonthNetRevenue(); }, [authChecked, fetchMonthNetRevenue]);
   React.useEffect(() => {
     if (!authChecked) return;
@@ -7626,6 +7754,39 @@ export default function Admin() {
       setShippingViaSavingId(null);
     }
   };
+  const markShopeeBoardSent = async (
+    order: AdminOrder,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (shopeeBoardSentId) return;
+    const reference = getOrderDisplayId(order);
+    if (!window.confirm(`Marcar o pedido #${reference} como enviado? O estoque não será baixado e o cliente não recebe mensagem.`)) return;
+    setShopeeBoardSentId(order.id);
+    try {
+      const res = await fetch(`${BASE}/api/admin/orders/${encodeURIComponent(order.id)}/shopee-board-sent`, {
+        method: "PATCH",
+        headers: authHeaders(),
+      });
+      const data = await res.json().catch(() => ({} as { message?: string }));
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (!res.ok) throw new Error(data.message || "save failed");
+      const apply = (list: AdminOrder[]) => list.map((row) => (row.id === order.id ? { ...row, enviado: true } : row));
+      setShipQueueOrders(apply);
+      setOrders(apply);
+      setSellerAllOrders(apply);
+      setStatsOrdersData(apply);
+      toast.success(`Pedido #${reference} marcado como enviado. Saiu do quadro. O estoque não foi baixado.`);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message !== "save failed" ? err.message : "Não foi possível marcar o pedido como enviado.");
+    } finally {
+      setShopeeBoardSentId(null);
+    }
+  };
 
   // ── Dashboard stats — uses independently fetched data (own API call) ─────
   const statsPaidOrders    = statsOrdersData.filter((o) => (o.status === "paid" || o.status === "completed") && dashboardSaleAmount(o) > 0.009);
@@ -7725,6 +7886,7 @@ export default function Admin() {
     onTransfer?: (order: AdminOrder, event: React.MouseEvent<HTMLButtonElement>) => void;
     transferLabel?: string;
     transferIcon?: React.ReactNode;
+    onMarkSent?: (order: AdminOrder, event: React.MouseEvent<HTMLButtonElement>) => void;
   }) => {
     const orange = input.tone === "orange";
     const box = `${input.className ?? "mt-3"} rounded-xl border p-4 cursor-pointer transition ${orange ? "bg-orange-50 border-orange-300 hover:bg-orange-100" : "bg-amber-50 border-amber-300 hover:bg-amber-100"}`;
@@ -7786,7 +7948,9 @@ export default function Admin() {
           <div className="space-y-1.5 max-h-80 overflow-y-auto">
             {input.rows.map((o) => {
               const waitingDays = daysSince(o.createdAt);
-              const lateToShip = waitingDays > 3;
+              const sellerLabel = shipQueueSellerLabel(o.sellerCode);
+              const customerNotified = input.kind === "shopee" && isShopeeRouteCustomerNotified(o);
+              const lateToShip = !customerNotified && waitingDays > 3;
               const pendingShipment = getPendingShipmentCopy(o);
               const lineProducts = pendingShipment.isPartialSplit
                 ? pendingShipment.items
@@ -7796,7 +7960,7 @@ export default function Admin() {
               return (
                 <div
                   key={o.id}
-                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 ${lateToShip ? "bg-red-50 border-red-300" : rowIdle}`}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 ${customerNotified ? "bg-emerald-50 border-emerald-300" : lateToShip ? "bg-red-50 border-red-300" : rowIdle}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     goToOrder(o.id, o.createdAt);
@@ -7844,21 +8008,43 @@ export default function Admin() {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className={nameClass}>{o.clientName}</p>
-                      <p className={metaClass}>#{getOrderDisplayId(o)} · {formatDateBR(o.createdAt)}</p>
+                      <p className={customerNotified ? "text-sm font-medium truncate text-emerald-950" : nameClass}>{o.clientName}</p>
+                      <p className={customerNotified ? "text-xs text-emerald-800/80" : metaClass}>#{getOrderDisplayId(o)} · {formatDateBR(o.createdAt)}</p>
+                      {sellerLabel ? (
+                        <p className={`min-w-0 truncate ${customerNotified ? "text-xs text-emerald-800/80" : metaClass}`} title={sellerLabel}>
+                          {sellerLabel}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <div className="flex flex-col items-end gap-1">
+                      {customerNotified && (
+                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                          Cliente avisado
+                        </span>
+                      )}
                       {lateToShip && (
                         <span className="text-[10px] font-bold text-red-700 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded-full whitespace-nowrap">
                           {waitingDays} dias sem enviar
                         </span>
                       )}
-                      <span className={amountClass}>
+                      <span className={customerNotified ? "text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap text-emerald-800 bg-emerald-100" : amountClass}>
                         {formatCurrency(Number(o.total) || 0)}
                       </span>
                     </div>
+                    {input.onMarkSent ? (
+                      <button
+                        type="button"
+                        title="Marcar como enviado sem baixar estoque e sem avisar o cliente"
+                        aria-label="Pedido enviado"
+                        disabled={shopeeBoardSentId === o.id || shippingViaSavingId === o.id}
+                        onClick={(event) => input.onMarkSent?.(o, event)}
+                        className="shrink-0 h-7 px-2 rounded-full border border-zinc-300 bg-white text-[10px] font-bold text-zinc-800 hover:bg-zinc-50 disabled:opacity-60"
+                      >
+                        {shopeeBoardSentId === o.id ? "..." : "Pedido enviado"}
+                      </button>
+                    ) : null}
                     {input.onTransfer ? (
                       <button
                         type="button"
@@ -8157,6 +8343,7 @@ export default function Admin() {
               onTransfer: (order, event) => { void moveShipChannel(order, null, event); },
               transferLabel: "Voltar para Pedidos para enviar",
               transferIcon: <ArrowLeft className="w-3.5 h-3.5" />,
+              onMarkSent: (order, event) => { void markShopeeBoardSent(order, event); },
             })}
           </div>
           {renderShipQueueCard({
@@ -8601,7 +8788,10 @@ export default function Admin() {
             onRefresh={fetchRecurringCustomers}
           />
         ) : tab === "automacao" && isPrimary ? (
-          <WhatsAppGroupCampaignCard />
+          <div className="space-y-6">
+            <WhatsAppGroupModerationCard />
+            <WhatsAppGroupCampaignCard />
+          </div>
         ) : tab === "recuperacao" ? (
           <WhatsappRecoveryPanel />
         ) : tab === "support" ? (
@@ -10243,6 +10433,20 @@ export default function Admin() {
                                   >
                                     {raffleCancelingReservationId === rv.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
                                     <span className="ml-1">Cancelar pagamento</span>
+                                  </Button>
+                                </div>
+                              ) : (rv.status === "expired" || rv.isExpired) && rv.status !== "paid" ? (
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-8 px-2.5 text-xs border-amber-200 text-amber-800 hover:bg-amber-50"
+                                    onClick={() => raffleViewId && forceRaffleReservationPayment(raffleViewId, rv)}
+                                    disabled={raffleApprovingReservationId === rv.id || raffleCancelingReservationId === rv.id}
+                                  >
+                                    {raffleApprovingReservationId === rv.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                                    <span className="ml-1">Forçar pagamento</span>
                                   </Button>
                                 </div>
                               ) : (
@@ -12220,6 +12424,25 @@ export default function Admin() {
               <div>
                 <p className="text-xs font-semibold text-rose-700 uppercase tracking-wide">Despesas</p>
                 <p className="text-sm text-rose-700/80">Cadastre os gastos de marketing. A lista mostra tudo que foi salvo. O gasto e o líquido do período seguem o De/até da Visão Geral.</p>
+                {isPrimary && adminTenantId === "tenant_loja1" ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 rounded-xl border-rose-200 text-rose-800 hover:bg-rose-100"
+                      disabled={metaAdsSyncing}
+                      onClick={() => { void handleSyncMetaAds(); }}
+                    >
+                      {metaAdsSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                      <span className="ml-2">Atualizar agora</span>
+                    </Button>
+                    <p className="text-xs text-rose-700/70">
+                      {metaAdsStatus?.configured
+                        ? `Conta ${metaAdsStatus.accountIdMasked || "de anúncio"} · últimos ${metaAdsStatus.lookbackDays} dias${metaAdsStatus.autoSync ? "" : " · automático desligado"}`
+                        : "Gasto do Facebook da conta de anúncio"}
+                    </p>
+                  </div>
+                ) : null}
               </div>
               <div className="text-right">
                 <p className="text-xs text-rose-700/70 uppercase tracking-wide">Total registrado</p>
@@ -12339,6 +12562,9 @@ export default function Admin() {
                             </div>
                             <div className="flex flex-col items-end gap-2 shrink-0">
                               <span className="text-sm font-semibold text-red-700 whitespace-nowrap">{formatCurrency(Number(item.amount) || 0)}</span>
+                              {isAutomaticMarketingExpenseId(item.id) ? (
+                                <p className="text-[11px] text-rose-700/70 text-right">Atualizado pela conta de anúncio</p>
+                              ) : (
                               <div className="flex gap-2">
                                 <Button
                                   type="button"
@@ -12378,6 +12604,7 @@ export default function Admin() {
                                   <span className="ml-1">Remover</span>
                                 </Button>
                               </div>
+                              )}
                             </div>
                           </div>
                           {windows ? (
@@ -12429,6 +12656,7 @@ export default function Admin() {
               onTestOutboundWebhook={testOutboundWebhook}
               onSave={saveSetting}
               onDelete={deleteSetting}
+              onReloadSettings={fetchSettings}
               brevoApiKey={brevoApiKey}
               setBrevoApiKey={setBrevoApiKey}
               brevoConfigured={brevoConfigured}
@@ -22128,7 +22356,7 @@ function ImageUploadCard({
   );
 }
 
-function ConfiguracoesPanel({ adminTenantId, settings, loading, products, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, webhookPixUrl }: {
+function ConfiguracoesPanel({ adminTenantId, settings, loading, products, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, onReloadSettings, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, webhookPixUrl }: {
   adminTenantId: string;
   settings: Record<string, string>;
   loading: Record<string, boolean>;
@@ -22137,8 +22365,9 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
   clientErrorsLoading: boolean;
   onRefreshClientErrors: () => void;
   onTestOutboundWebhook: () => void;
-  onSave: (key: string, value: string) => void;
-  onDelete: (key: string) => void;
+  onSave: (key: string, value: string, options?: { quiet?: boolean }) => Promise<boolean>;
+  onDelete: (key: string, options?: { quiet?: boolean }) => Promise<boolean>;
+  onReloadSettings: (options?: { adminOnly?: boolean }) => Promise<boolean>;
   brevoApiKey: string;
   setBrevoApiKey: (v: string) => void;
   brevoConfigured: boolean;
@@ -22184,6 +22413,30 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
   const outboundEnabled = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_enabled"] ?? "0").toLowerCase());
   const outboundEventNewOrder = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_event_new_order"] ?? "1").toLowerCase());
   const outboundEventOrderPaid = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_event_order_paid"] ?? "1").toLowerCase());
+  const savedSiteReleaseEnabled = settings["site_release_enabled"];
+  const savedSiteReleaseAt = settings["site_release_at"];
+  const savedSiteReleaseMessage = settings["site_release_message"];
+  const sitePasswordSaved = String(settings["site_password"] ?? "").length > 0;
+  const siteReleaseSyncPaused = useRef(false);
+  const siteProtectionRequest = useRef(0);
+  const [siteReleaseRevision, setSiteReleaseRevision] = useState(0);
+  const [siteProtection, setSiteProtection] = useState<{ site?: boolean; release?: unknown } | null>(null);
+
+  const refreshSiteProtection = useCallback(async () => {
+    const requestId = siteProtectionRequest.current + 1;
+    siteProtectionRequest.current = requestId;
+    setSiteProtection(null);
+    try {
+      const res = await fetch(`${BASE}/api/is-protected`, { cache: "no-store" });
+      if (requestId !== siteProtectionRequest.current) return;
+      if (!res.ok) return;
+      const data = await res.json() as { site?: boolean; release?: unknown };
+      if (requestId !== siteProtectionRequest.current) return;
+      setSiteProtection({ site: data.site === true, release: data.release ?? null });
+    } catch {
+      if (requestId !== siteProtectionRequest.current) return;
+    }
+  }, []);
 
   useEffect(() => {
     setOutboundUrl(settings["outbound_webhook_url"] ?? "");
@@ -22198,14 +22451,61 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
     else if (preset === "market_showcase") setStoreThemePreset("market_showcase");
     else if (preset === "pharma_compact" && canUsePharmaTheme) setStoreThemePreset("pharma_compact");
     else setStoreThemePreset("default");
-    setSiteReleaseEnabled(["1", "true", "on", "yes", "enabled"].includes(String(settings["site_release_enabled"] ?? "").trim().toLowerCase()));
-    setSiteReleaseAt(settings["site_release_at"] ?? "");
-    setSiteReleaseMessage(settings["site_release_message"] ?? "");
     setPromoCountdownEnabled(!["0", "false", "off", "no", "disabled"].includes(String(settings["promo_countdown_enabled"] ?? "0").toLowerCase()));
     setPromoCountdownDateTime(settings["promo_countdown_datetime"] ?? "");
     setPromoCountdownText(settings["promo_countdown_text"] ?? "");
     setSyncProductsFromLoja1Enabled(!["0", "false", "off", "no", "disabled"].includes(String(settings["tenant_sync_products_from_loja1"] ?? "0").toLowerCase()));
   }, [settings, canUsePharmaTheme]);
+
+  useEffect(() => {
+    if (siteReleaseSyncPaused.current) return;
+    setSiteReleaseEnabled(["1", "true", "on", "yes", "enabled"].includes(String(savedSiteReleaseEnabled ?? "").trim().toLowerCase()));
+    setSiteReleaseAt(savedSiteReleaseAt ?? "");
+    setSiteReleaseMessage(savedSiteReleaseMessage ?? "");
+  }, [savedSiteReleaseEnabled, savedSiteReleaseAt, savedSiteReleaseMessage, siteReleaseRevision]);
+
+  useEffect(() => {
+    if (siteReleaseSyncPaused.current) return;
+    void refreshSiteProtection();
+  }, [refreshSiteProtection, sitePasswordSaved, savedSiteReleaseEnabled, savedSiteReleaseAt, savedSiteReleaseMessage, siteReleaseRevision]);
+
+  const saveSiteRelease = async () => {
+    if (siteReleaseSyncPaused.current) return;
+    if (siteReleaseEnabled && !siteReleaseAt.trim()) {
+      toast.error("Selecione a data e a hora de Brasília para liberar o site.");
+      return;
+    }
+    siteReleaseSyncPaused.current = true;
+    let saved = false;
+    const enabling = siteReleaseEnabled;
+    const at = siteReleaseAt.trim();
+    const message = siteReleaseMessage.trim();
+    try {
+      for (const step of siteReleaseSaveSteps(enabling)) {
+        const ok = step === "enabled"
+          ? await onSave("site_release_enabled", enabling ? "1" : "0", { quiet: true })
+          : step === "at"
+            ? (at
+              ? await onSave("site_release_at", at, { quiet: true })
+              : await onDelete("site_release_at", { quiet: true }))
+            : (message
+              ? await onSave("site_release_message", message, { quiet: true })
+              : await onDelete("site_release_message", { quiet: true }));
+        if (!ok) return;
+      }
+      const reloaded = await onReloadSettings({ adminOnly: true });
+      if (!reloaded) {
+        toast.error("Não foi possível reler as configurações. O que foi gravado continua na tela.");
+        return;
+      }
+      saved = true;
+      toast.success("Liberação salva.");
+    } finally {
+      siteReleaseSyncPaused.current = false;
+      if (saved) setSiteReleaseRevision((value) => value + 1);
+      else void refreshSiteProtection();
+    }
+  };
 
   const togglePaymentMethod = (key: "checkout_enable_pix" | "checkout_enable_card" | "checkout_enable_whatsapp", enabled: boolean) => {
     onSave(key, enabled ? "1" : "0");
@@ -23050,8 +23350,11 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
                 Salvar
               </Button>
             </div>
-            {settings["site_password"] && (
-              <p className="text-xs text-emerald-600 mt-2 flex items-center gap-1"><CheckCircle className="w-3 h-3" />Proteção ativa</p>
+            {sitePasswordCardStatus(sitePasswordSaved, siteProtection) === "active" && (
+              <p className="text-xs text-emerald-600 mt-2 flex items-center gap-1"><CheckCircle className="w-3 h-3" />{SITE_PASSWORD_ACTIVE_LABEL}</p>
+            )}
+            {sitePasswordCardStatus(sitePasswordSaved, siteProtection) === "released" && (
+              <p className="text-xs text-amber-700 mt-2">{SITE_PASSWORD_RELEASED_LABEL}</p>
             )}
 
             <div className="mt-4 space-y-3 border-t border-border/60 pt-4">
@@ -23099,18 +23402,7 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
 
               <Button
                 size="sm"
-                onClick={() => {
-                  if (siteReleaseEnabled && !siteReleaseAt.trim()) {
-                    toast.error("Selecione a data e a hora de Brasília para liberar o site.");
-                    return;
-                  }
-                  onSave("site_release_enabled", siteReleaseEnabled ? "1" : "0");
-                  if (siteReleaseAt.trim()) onSave("site_release_at", siteReleaseAt.trim());
-                  else onDelete("site_release_at");
-                  const message = siteReleaseMessage.trim();
-                  if (message) onSave("site_release_message", message);
-                  else onDelete("site_release_message");
-                }}
+                onClick={() => { void saveSiteRelease(); }}
                 disabled={!!loading["site_release_enabled"] || !!loading["site_release_at"] || !!loading["site_release_message"]}
               >
                 {(loading["site_release_enabled"] || loading["site_release_at"] || loading["site_release_message"])
@@ -23118,8 +23410,8 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
                   : "Salvar liberação"}
               </Button>
 
-              {["1", "true", "on", "yes", "enabled"].includes(String(settings["site_release_enabled"] ?? "").trim().toLowerCase()) && (
-                <p className="text-xs text-emerald-600 flex items-center gap-1"><CheckCircle className="w-3 h-3" />Liberação automática ligada</p>
+              {siteReleaseScheduleActive(siteProtection) && (
+                <p className="text-xs text-emerald-600 flex items-center gap-1"><CheckCircle className="w-3 h-3" />{SITE_RELEASE_SCHEDULED_LABEL}</p>
               )}
             </div>
           </div>

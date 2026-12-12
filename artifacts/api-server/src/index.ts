@@ -9,10 +9,13 @@ import { reconcilePendingOrderLogistics } from "./lib/order-logistics";
 import { startYuryMotoboyCoverageSyncJob } from "./lib/motoboy-yury-sync-job";
 import { startYuryInventorySyncJob } from "./lib/yury-inventory-sync-job";
 import { startYuryLossSyncJob } from "./lib/loss-peer-sync-job";
+import { marketingSpendJob } from "./lib/meta-ads";
 import { startYuryMetaAdsSyncJob } from "./lib/meta-ads-sync-job";
+import { startMetaAdsSyncJob } from "./meta-ads-job";
 import { startWhatsappRecoveryJob } from "./lib/whatsapp-recovery-job";
 import { startWhatsappGroupJob } from "./whatsapp-group-job";
 import { startWhatsappOutboundJob } from "./whatsapp-outbound-job";
+import { startBackupWatchdogJob } from "./backup-watchdog-job";
 import { syncOpenReshipmentsSentFromEnvioEcom } from "./lib/reshipments";
 
 const rawPort = process.env["PORT"];
@@ -57,10 +60,12 @@ async function bootstrap(): Promise<void> {
     startYuryMotoboyCoverageSyncJob();
     startYuryInventorySyncJob();
     startYuryLossSyncJob();
-    startYuryMetaAdsSyncJob();
+    if (marketingSpendJob(process.env) === "meta") startMetaAdsSyncJob();
+    else startYuryMetaAdsSyncJob();
     startWhatsappRecoveryJob();
     startWhatsappGroupJob();
     startWhatsappOutboundJob();
+    startBackupWatchdogJob();
     void reconcilePendingOrderLogistics().catch((error) => {
       console.error("[OrderLogistics] Startup reconciliation failed:", error);
     });

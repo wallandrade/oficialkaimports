@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useRoute, useLocation } from "wouter";
+import { rememberSellerFromLink } from "@/lib/utils";
 import { useGetProducts } from "@workspace/api-client-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProductCard } from "@/components/product/ProductCard";
@@ -20,6 +21,9 @@ export default function CategoryPage() {
   useLiveTracking("catalog");
 
   const sellerSlug = sellerMatch ? sellerParams?.seller?.toLowerCase() : undefined;
+  const sellerLinkMemory = useRef<string | null>(null);
+  // Grava o vendedor neste render, antes de qualquer return. Slug vazio não apaga.
+  sellerLinkMemory.current = rememberSellerFromLink(sellerSlug, sellerLinkMemory.current);
   const categoryParam = sellerMatch
     ? sellerParams?.categoryName
     : defaultParams?.categoryName;

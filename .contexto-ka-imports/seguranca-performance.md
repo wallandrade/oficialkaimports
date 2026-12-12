@@ -1,12 +1,20 @@
 # Segurança e performance — KA Imports
 
-> **Última atualização:** 2026-11-17
+> **Última atualização:** 2026-11-28
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-11-28 | Tela de senha do site sem widget por cima | Prova social e relâmpago não montam em “Acesso Restrito” nem antes da resposta de `GET /api/is-protected`. O draw da visita única não sai nessa tela. A senha continua só no POST de verificação | Falha da consulta ainda abre a vitrine. A senha não é devolvida no GET |
+| 2026-11-28 | Ligar a liberação não abre a loja no meio do save | A data e a mensagem são gravadas antes de `site_release_enabled` = `1`. Desligar continua gravando o `0` primeiro | `decideSiteProtection`. Quem já entrou na sessão |
+| 2026-11-28 | Card da senha do site segue o estado efetivo | “Proteção ativa” só com `site: true` em `GET /api/is-protected`. Senha salva com a loja aberta não aparece como proteção. `DELETE` de setting sem `res.ok` não tira a chave da tela. A senha não entra nesse texto | Quem já desbloqueou a sessão continua dentro. A senha não vai para o log nem para `PUBLIC_KEYS` |
+| 2026-11-28 | Smoke de boot do bundle no CI | O job `verify` roda `pnpm --filter @workspace/api-server build` e `node .github/smoke-api-boot.mjs` com `if: always()`. O script sobe `dist/index.cjs` com env falso (`CHECKOUT_TOKEN_SECRET` de teste, MySQL numa porta fechada) e espera `GET /api/healthz` 200 `{ status: "ok" }` | Typecheck, testes, `pnpm audit --prod --audit-level=high` e gitleaks. Env de produção |
+| 2026-11-28 | Status do backup fora da vitrine e do log | `backup_last_status` e `backup_alert_last_date` não entram em `PUBLIC_KEYS`, `ALLOWED_KEYS` nem em `public-settings.ts`. O GET ainda tira as duas se aparecerem. O alerta e o log do cron não levam telefone, SQL, segredo, host nem usuário do MySQL. O claim do aviso não sobrescreve linha de outra loja | A senha do site, o webhook PIX e a fila de WhatsApp do cliente |
+| 2026-11-28 | Token admin na query desligado; checkout sem segredo literal; webhook de atendimento por header | `ADMIN_ALLOW_QUERY_TOKEN` nasce `false`. Sem `CHECKOUT_TOKEN_SECRET` a API não sobe. A flag `SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET` saiu. `POST /api/whatsapp/support/inbound` lê `x-whatsapp-support-token`. `?token=` só com `WHATSAPP_WEBHOOK_ALLOW_QUERY_TOKEN` (padrão `true`). O CI roda `tsc -b --force` e depois o script `typecheck` de cada pacote, compara com `.github/typecheck-baseline.json` e falha se a contagem subir. Testes, audit e gitleaks seguem mesmo se essa conta falhar. `pnpm audit --prod --audit-level=high` | Cookie e Bearer do admin. Token de convidado e o de corrigir entrega. PIX. O gitleaks do CI olha só o diff |
+| 2026-11-24 | Quadro Envio Shopee não avisa o cliente | `PATCH /api/admin/orders/:id/shopee-board-sent` não chama WhatsApp. O log de falha leva `orderId` e `code`, sem SQL, telefone ou texto | O atendimento continua sem gravar o texto. O `PATCH /enviado` do card segue igual |
+| 2026-11-22 | Log da moderação de grupo sem telefone nem texto | `whatsapp_group_moderation_log` guarda o id da mensagem, o id do grupo, 4 dígitos, o motivo e a ação. O console leva motivo, ação e 6 dígitos do grupo. A aba mostra `***` + 4 dígitos. A URL da Z-API não entra no log | A fila de envio continua com o texto só na tabela, mascarado na resposta |
 | 2026-11-17 | Fila de WhatsApp não devolve o texto nem o telefone inteiro | `GET /api/admin/whatsapp/outbound-queue` exige acesso global. A linha mostra origem, estado, tentativas e `***` + 4 dígitos. `last_error` é um código curto (`http_500`, `timeout`). O worker consulta a cada 60 s e segura `GET_LOCK` só durante um envio | O corpo da mensagem fica na tabela, para o worker reenviar. Não vai para o log |
 | 2026-11-16 | Texto da Rota Shopee no atendimento não vai para o log | A tentativa em `POST /api/whatsapp/support/inbound` não grava telefone, ID nem texto. Falha segue o menu e responde 200. Continua atrás do token do atendimento. Não abre rota nova | O inbound do n8n segue com `X-N8N-Shopee-Secret` |
 | 2026-11-16 | Log não grava telefone da URL | `console.*` mascara telefone em texto e na query (`***` + 4 últimos). CPF, e-mail, nome, token e os parâmetros `query`, `q`, `phone`, `telefone`, `cpf`, `email`, `nome` e `name` saem como `[REDACTED]`. A consulta da rifa no site vai em `POST /api/raffles/reservations/lookup` com JSON. O GET antigo continua, com o mesmo limite e o mesmo token de checkout | SQL, senha, hash e o corpo da resposta do cliente. A lista que a pessoa vê na rifa não muda |
@@ -45,12 +53,14 @@
 
 - **CORS**: allowlist env `CORS_ALLOWED_ORIGINS` ou default `ka-imports.com` + hosts de tenants no DB (cache TTL) — `app.ts`.
 - **Origin enforce** (flag): `SECURITY_ORIGIN_ENFORCE`.
-- **Checkout token**: obrigatório conforme flags/`SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET`.
+- **Checkout token**: `CHECKOUT_TOKEN_SECRET` é obrigatório no boot (`readCheckoutTokenSecret` em `app.ts`). Vazio interrompe a inicialização. Não há segredo literal no código. A flag `SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET` não existe mais.
+- **Admin na query**: `getTokenFromRequest` só aceita `?token=` se `ADMIN_ALLOW_QUERY_TOKEN=true`. O padrão é `false`. Bearer e cookie `admin_session` continuam.
+- **Atendimento WhatsApp**: o token entra em `x-whatsapp-support-token`. A query só vale com `WHATSAPP_WEBHOOK_ALLOW_QUERY_TOKEN` (padrão `true`, porque a Z-API não manda esse header).
 - **Admin login rate limit**: tentativas/janela/bloqueio configuráveis.
 - **Cookies admin**: SameSite/Secure sensíveis a produção (`none`+`secure` típico cross-site FE/API).
 - **Erros 500**: menos detalhes em produção. O handler global (`app.ts`) não devolve `stack` nem `err.message` cru. `res.json` passa por `sanitizeHttpBody`. `Date` de coluna sai como ISO, igual ao `JSON.stringify`.
 - **Log**: não existe SDK de Better Stack/Logtail, nem Pino/Winston. O processo só escreve em `console.*`, e `safe-log-install.ts` (primeiro import de `index.ts` e `app.ts`) troca esses métodos por uma cópia sanitizada. Fora do log: `sql`, `sqlMessage`, `query` string, `values`/`params` de array, e-mail, senha, hash, salt, token, CPF, telefone, endereço, cookie, `authorization` e corpo (`body`). Telefone dentro de texto ou de URL fica `***` e os 4 últimos dígitos (`11999991234` e `+55 (11) 99999-1234` viram `***1234`). Na query string, `query`, `q`, `phone` e `telefone` seguem essa máscara quando o valor é telefone; `cpf`, `email`, `nome`, `name` e `token` ficam `[REDACTED]`. CPF com pontuação ou com dígitos verificadores válidos também. Erro mysql/Drizzle vira `{ name: "DatabaseError", code, errno, sqlState, message }`. `POST /api/auth/register` com `ER_DUP_ENTRY` responde 409 e a mesma frase de e-mail já cadastrado. Campo de objeto com nome sensível (`phone`, `email`, `query` string) continua `[REDACTED]` inteiro.
-- Password gates no FE (site/pagamento).
+- Password gates no FE (site/pagamento). Prova social e o modal da relâmpago não montam na tela “Acesso Restrito” nem antes da resposta de `GET /api/is-protected`. A senha não vai nessa resposta.
 - Isolamento tenant/seller (ver `auth-permissoes.md` + smoke scripts). Prova social pública, webhook n8n, custo copiado, catálogo na edição do pedido, declaração KYC, fila de produto voltando e estorno de reenvio usam a loja do visitante, do pedido ou da sessão. Env `N8N_*` de URL e telefone não vale para filial.
 - Credenciais APPCNPay da loja: GET `/api/admin/settings` mascara `gateway_appcnpay_*`; PUT com valor já mascarado não sobrescreve; FE não persiste essas keys em `siteSettings`.
 - Prazo da transportadora no checkout: `envioecom_checkout_carrier_priority` entra em `ALLOWED_KEYS` e não em `PUBLIC_KEYS`. O admin não grava essa chave em `siteSettings`. `GET /api/shipping/delivery-estimate` não exige token de checkout. Limite próprio: 30 cotações reais à EnvioEcom por IP a cada 10 min (cache em memória não conta); acima disso HTTP 429.
@@ -63,7 +73,8 @@
 
 ## Ops / health
 
-- `GET /healthz` → `{ status: "ok" }` (Zod `HealthCheckResponse`).
+- `GET /api/healthz` → `{ status: "ok" }` (Zod `HealthCheckResponse`). `GET /health` devolve o texto `OK`.
+- O CI sobe o mesmo `dist/index.cjs` do Nixpacks e chama `GET /api/healthz` (`.github/smoke-api-boot.mjs`). O banco do smoke aponta para uma porta fechada; `ensureRuntimeSchema` registra a falha e o processo continua.
 - Jobs periódicos: expiração pedidos 24h; raffle expiry; reconcile logistics no boot; cobertura Motoboy Yury 15 min; estoque Motoboy/Minas Yury 3 min; lista de extravio da Yury 10 min.
 - Unhandled rejection / uncaughtException: log sem derrubar processo (`index.ts`).
 

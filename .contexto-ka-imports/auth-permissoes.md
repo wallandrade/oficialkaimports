@@ -1,12 +1,16 @@
 # Auth e permissões — KA Imports
 
-> **Última atualização:** 2026-11-16
+> **Última atualização:** 2026-11-29
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-11-29 | Gasto da Meta só o admin principal da loja 1 | `GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync` usam `requirePrimaryAdmin` e recusam outra loja. `PATCH` e `DELETE` de id `meta-ads-…` ou `yury-meta-ads:` respondem 409 antes de gravar | A lista e o cadastro manual de despesas continuam com `requireAdminAuth`. Seller-scoped e filial não disparam o pull |
+| 2026-11-28 | Widgets da vitrine respeitam a senha do site | `useStorefrontWidgetsAllowed` fica falso na tela “Acesso Restrito” e enquanto `site` ainda é desconhecido. Rota isenta e `ka_site_unlocked` continuam liberando na hora | Não é login de admin nem de cliente. `PaymentPasswordGate` segue separado |
+| 2026-11-28 | Sessão admin não entra mais pela query | `ADMIN_ALLOW_QUERY_TOKEN` padrão `false`. Bearer e cookie seguem. `CHECKOUT_TOKEN_SECRET` vazio impede o boot | Login, seller-scoped e o token de convidado |
+| 2026-11-24 | Quadro Envio Shopee marca enviado com a sessão do pedido | `PATCH /api/admin/orders/:id/shopee-board-sent` exige `requireAdminAuth`. Sem sessão: 401. Seller sem slug: 403. O pedido passa por `loadShopeeRouteOrder` (loja e, no seller-scoped, o vendedor). Outra loja ou outro vendedor: 404 | O crédito da carteira continua só com `hasGlobalAccess`. O `PATCH /enviado` e o inbound do n8n seguem |
 | 2026-11-16 | ID da Shopee no atendimento fica na loja do token | `POST /api/whatsapp/support/inbound` só casa pedido da loja daquele token. Loja 1 inclui tenant nulo ou vazio. O inbound do n8n segue sem loja | O segredo `X-N8N-Shopee-Secret` e o crédito global |
 | 2026-11-16 | Rota Shopee: segredo do n8n e crédito só com acesso global | `POST /api/integrations/shopee-route/inbound` não usa sessão. Exige `X-N8N-Shopee-Secret`. Disparo e edição do ID usam o mesmo recorte do pedido (loja e, no seller-scoped, o vendedor). `POST .../shopee-wallet-credit` exige `hasGlobalAccess`, como o ajuste da carteira | Seller-scoped continua 403 no crédito. Settings da rota seguem `canManageSettings` |
 | 2026-11-14 | Convidado recebe saldo e pode ganhar senha | `POST /api/admin/wallet/adjust` com `guest:<email>` cria a conta na loja da sessão e credita. `PATCH .../password` no mesmo id abre a conta e grava a senha. Os dois exigem `hasGlobalAccess`. Seller-scoped 403. Outra loja 404, sem linha e sem saldo. Login da conta sem senha é 401 `PASSWORD_NOT_SET`; **Criar conta** define a senha | Impersonar continua só em conta já existente. Superadmin não lê carteira de outra loja |
@@ -63,6 +67,7 @@ Código > memória > tipagens.
 - Boot: `ensureRuntimeSchema` cria `admin_seller_scopes` se faltar e acrescenta `order_events.actor_admin_user_id` e `admin_sessions.admin_user_id` se faltarem. Não apaga linha. Rollback do código pode deixar essas colunas. Evento antigo fica legível, com id de autor vazio. Não há autoria retroativa.
 - Middleware: `requireAdminAuth`; subset: `requirePrimaryAdmin`.
 - Brevo (`/api/admin/brevo/config` e `/sync-customers`): só `requirePrimaryAdmin`. Não basta `hasGlobalAccess`. A chave é global; o sync só exporta cliente e pedido da loja 1 (inclui `tenant_id` vazio legado).
+- Gasto Facebook da Meta (`GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync`): só `requirePrimaryAdmin` com sessão da loja 1. Outra loja responde 403. A gravação é sempre `tenant_loja1`. `PATCH` e `DELETE` de linha automática (`meta-ads-{conta}-AAAA-MM-DD` ou `yury-meta-ads:AAAA-MM-DD`) respondem 409. O cadastro manual continua em `requireAdminAuth`.
 - `GET /api/admin/users` (primary): cada usuário traz `tenantId`, `tenantName` e `sellerAccess`. A loja é a mesma do login (`lib/admin-tenant-pick.ts`): owner fora de `tenant_loja1`, senão qualquer vínculo fora da loja 1, senão loja 1. O backfill que liga todo admin à loja 1 não coloca a filial na lista da loja padrão. A aba Usuários mostra dois blocos: **Loja padrão** e **Lojas filiais** (agrupadas pelo nome). O vínculo de vendedor continua na linha. `POST /api/admin/users` continua criando usuário sem vínculo de filial.
 - EnvioEcom (cotar/criar/etiqueta/config/accounts/shipment-item-name): `hasGlobalAccess` (primary e admin de filial). Seller-scoped recebe 403. GET accounts mascara token/e-mail. POST/PUT/DELETE da Conta da loja e das extras no próprio tenant; não apaga/edita `id=env`. Apagar a Conta da loja tira token, e-mail e senha; o CEP de origem permanece. Board `tracking-board` lista/sync com filtro de `sellerCode` se não for global.
 - Extrato OFX (`POST /api/admin/bank-statement/analyze|apply|clear`) e histórico (`GET /api/admin/bank-deposits`): `requireAdminAuth`; filtra `tenantId`; seller-scoped só pedidos do próprio `sellerCode`. Não exige primary. `clear` não altera `paid`.
@@ -91,12 +96,13 @@ Código > memória > tipagens.
 
 ## Site / payment password gate
 
-- FE: `SitePasswordGate` / `PaymentPasswordGate` — barreira de acesso ao site/link, **não** é auth admin/customer.
+- FE: `SitePasswordGate` / `PaymentPasswordGate` — barreira de acesso ao site/link, **não** é auth admin/customer. Prova social e promoção relâmpago só montam quando `shouldMountStorefrontWidgets` é verdadeiro (rota isenta, sessão `ka_site_unlocked`, ou `GET /api/is-protected` com `site: false`). Na espera e com `site: true` eles ficam desmontados, então o sorteio não grava a visita.
 
 ## Checkout security
 
 - Token efêmero: FE `getCheckoutToken` → `GET /api/security/checkout-token`.
-- Flags env: `SECURITY_ORIGIN_ENFORCE`, `SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET`.
+- `CHECKOUT_TOKEN_SECRET` tem de existir no ambiente. Sem ele o processo não sobe. A flag `SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET` saiu. `SECURITY_ORIGIN_ENFORCE` continua opt-in.
+- `ADMIN_ALLOW_QUERY_TOKEN` nasce `false`. A sessão admin vem de `Authorization: Bearer` ou do cookie.
 
 ## Isolamento multi-tenant
 

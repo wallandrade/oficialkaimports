@@ -1,12 +1,22 @@
 # Arquitetura — KA Imports
 
-> **Última atualização:** 2026-11-18
+> **Última atualização:** 2026-12-01
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-01 | Link do vendedor em ofertas e categoria | `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) gravam o slug no render com `rememberSellerFromLink`, antes de qualquer `return`. As outras rotas `/:seller` já gravavam | API, rodízio e a Home |
+| 2026-11-28 | Widgets globais dentro do gate da senha | `AppInner` monta `SocialProofWidget` e `FlashOfferHost` como filhos do `SitePasswordGate`. O contexto só libera com `shouldMountStorefrontWidgets` (`src/lib/site-widget-access.ts`) | `PaymentPasswordGate`. A vitrine ainda aparece enquanto o GET carrega, como antes. Toaster continua fora |
+| 2026-11-28 | Leitura de `tenant_settings` da loja 1 prefere a linha exata | `mergeTenantSettingRows` em `getTenantSettingsMap` de `routes/settings.ts`. Upsert da loja 1 apaga residual `NULL`/`''` da mesma chave depois de gravar `tenant_loja1` e o espelho em `site_settings`. O admin da liberação espera cada PUT/DELETE e consulta `GET /api/is-protected` | O `getTenantSettingsMap` de `envioecom-config.ts`. Filiais. `DELETE` da setting continua apagando a linha exata e o residual. Esta linha não mexe no boot |
+| 2026-11-28 | Bundle da API não descarta o init do zod 4 | `artifacts/api-server/build.ts` passa `ignoreAnnotations: true` no esbuild. O Nixpacks continua gerando `dist/index.cjs`. O CI sobe esse arquivo e espera `GET /api/healthz` 200 (`.github/smoke-api-boot.mjs`, `if: always()`). Script: `pnpm --filter @workspace/api-server smoke:boot` | Minify, externals e o filtro do Nixpacks. Env e o app na DigitalOcean não foram alterados daqui |
+| 2026-11-28 | Watchdog do backup no boot da API | `startBackupWatchdogJob` em `index.ts`, a cada 30 min, das 4h às 12h de São Paulo. Lê `site_settings` da loja 1. `running` de hoje há menos de 3 h não avisa; depois disso avisa travado. O claim do alerta é atômico | O cron do dump continua o mesmo comando. Sem tabela nova |
+| 2026-11-28 | Install do Nixpacks usa o lockfile | `nixpacks.toml` chama `pnpm install --frozen-lockfile`. CI em `.github/workflows/ci.yml` no PR e no push da `main` | O filtro continua `@workspace/api-server`. O app na DigitalOcean não foi alterado daqui |
+| 2026-11-25 | Kit da home lê `products.category` | `isListedKitProduct` e `?categoria=kit` comparam a categoria normalizada. `pharmaMenuCategories` junta as grafias num rótulo Kit. O hero reserva uma vaga e não repete o card se o destaque já é Kit | API, banco, ordem da seção (depois de Retatrutida, antes de Mais vendidos) e o Ver todos |
+| 2026-11-25 | Kit virtual só no front da loja 1 | `buildHomeHero` e `buildPharmaShowcases` leem o catálogo já carregado. `?categoria=kit` filtra pelo nome. Sem coluna, sem rota e sem mudança em `GET /api/products` | Categorias reais, os outros presets e o banco |
+| 2026-11-24 | Quadro Envio Shopee sem coluna nova | O verde lê `orders.shopee_route_requested_at`, que `mapOrder` do admin já devolve. O botão é `PATCH /api/admin/orders/:id/shopee-board-sent` | Sem migração. `shipping_via` continua só na seta |
+| 2026-11-22 | Tabela `whatsapp_group_moderation_log` | Schema Drizzle e o boot (`runtime-schema` cria se não existir). `POST /api/whatsapp/support/inbound` pode gravar a ação de convite. `GET/PUT /api/admin/whatsapp/group-moderation` é do admin principal | A fila `whatsapp_outbound_queue` e `whatsapp_group_send_log`. A tabela não leva telefone completo nem texto |
 | 2026-11-18 | Coluna `label_stock_waived_at` em `orders` e `order_shipments` | Schema Drizzle e o boot (`runtime-schema`: `ALTER` se faltar; tabela nova de pacote já nasce com a coluna). Marca `saiu_sem_abater` da lista de etiquetas | `inventory_exited_pools` e `inventory_reserved` continuam a baixa |
 | 2026-11-17 | Tabela `whatsapp_outbound_queue` | Schema Drizzle e o boot (`runtime-schema` cria se não existir). Job `startWhatsappOutboundJob` a cada 60 s, depois do schema. `GET /api/admin/whatsapp/outbound-queue` para quem tem acesso global; o admin principal vê todas as lojas | Não guarda token nem o texto na resposta. Grupos continuam em `whatsapp_group_send_log` |
 | 2026-11-16 | `order_shipments.shopee_route_sent_at` | Schema Drizzle e o boot (`runtime-schema`: coluna no `CREATE` e `ALTER` se faltar). `mapOrderShipmentPackage` devolve `shopeeRouteSentAt`. O pedido dividido não ganha coluna nova em `orders`: a hora do pedido continua `shopee_route_requested_at` | `shipping_via` continua a coluna Envio Shopee. A lista do cliente não recebe a hora do pacote |
@@ -145,8 +155,9 @@ Monorepo **pnpm workspaces** + TypeScript.
 ## API
 
 - Entry: `artifacts/api-server/src/index.ts` → `app.ts` → `routes/index.ts`.
-- Health: `GET /healthz`.
-- Jobs no boot: reconciliação (expiração 24h), raffle expiry, reconcile logistics, pull de cobertura Motoboy Yury (15 min, se token), pull de estoque Motoboy/Minas/Santa Catarina Yury (3 min, se token), fila de WhatsApp do cliente (60 s, no máximo 1 envio a cada 10 min por número).
+- Bundle de produção: `build.ts` (esbuild, minify) grava `artifacts/api-server/dist/index.cjs`. O Nixpacks roda `pnpm --filter @workspace/api-server build`. `ignoreAnnotations: true` impede o esbuild de honrar o `sideEffects` do zod 4 (só `./compile`). Sem isso, o `await import("@workspace/db")` joga o zod no `__esm` lazy, o init some e o boot quebra com `TypeError: e is not a constructor`.
+- Health: `GET /api/healthz` devolve `{ status: "ok" }` (`HealthCheckResponse`). `GET /health` devolve o texto `OK`.
+- Jobs no boot: reconciliação (expiração 24h), raffle expiry, reconcile logistics, pull de cobertura Motoboy Yury (15 min, se token), pull de estoque Motoboy/Minas/Santa Catarina Yury (3 min, se token), fila de WhatsApp do cliente (60 s, no máximo 1 envio a cada 10 min por número), watchdog do backup (na subida e a cada 30 min, só entre 4h e 12h de São Paulo; `running` recente não avisa; claim único por dia, até 3 tentativas se o envio falhar).
 - Aviso de postagem: `GET /api/shipping-logistics/forecast` (público, por tenant). `promisedHours` pode ser o manual (`shipping-queue-deadline.ts`); `availableSlots` sai de `getOrderLogisticsForecast`. A gravação da vaga não lê essas settings.
 - Checkout Motoboy: `GET /api/motoboy-coverage/lookup` (público, por tenant). Geocode do destino no servidor (`motoboy-geocode.ts`: Google → AwesomeAPI → Nominatim → Photon → BrasilAPI; cache CEP+número, erro 10 min). Origem fixa na Sé. Km de rua em `motoboy-route.ts`. A faixa de CEP só entra se o km não tiver coordenada. Settings de km em `ALLOWED_KEYS`, fora de `PUBLIC_KEYS`.
 - Webhook cobertura Motoboy: `POST /api/webhooks/yury/motoboy-coverage` (body cru + HMAC) **antes** de `express.json()`.
@@ -159,12 +170,13 @@ Monorepo **pnpm workspaces** + TypeScript.
 - Extrato OFX: `artifacts/api-server/src/routes/bank-statement.ts` (`analyze`/`apply`/`clear`/`bank-deposits`) + `order_bank_deposits`. Painéis FE: `AdminBankStatementPanel.tsx` (sessão) e `AdminBankDepositsPanel.tsx` (histórico + Desfazer por FITID).
 - Lista admin: `GET /admin/orders` em modo leve (sem `data:`/OCR); `GET /admin/orders/:id` devolve mídia completa. `mapOrder` inclui `packages[]` (vazio = 1:1). Histórico de gestão: `order_events` + `history` na lista/`GET :id` + `GET /admin/orders/:id/events`. `mapOrder` no admin inclui `observation` + `observationVisibleToCustomer`; rotas de cliente/guest passam `{ forCustomer: true }` (`order-observation-visibility.ts`). PATCH observação: `/admin/orders/:id/observation`.
 - Seguro: `lib/checkout-insurance.ts` + `insurance-claims-policy.ts` + `customer-wallet.ts`; rotas `routes/wallet.ts` (`/api/me/wallet`, `/api/admin/wallet/*`); ALTERs em `runtime-schema.ts`. Settings `checkout_insurance_*` em `PUBLIC_KEYS` (inclui `checkout_insurance_cashback_enabled`). Cashback na entrega exige `orders.status === completed`. Dashboard: `totalInsurancePaid` / `insuredOrdersCount` em `financial-summary.ts` (SUM no mesmo De/Até do faturamento, pedidos pagos). Reenvio de suporte: `canReship` / `evaluateCanReship` em abrir chamado, `POST .../reenviar` e “marcar resolvido”+endereço; lista admin devolve `includeInsurance`/`insurancePlan`. `POST /support/orders-by-cpf` devolve `products[].image` (snapshot ou catálogo pelo id).
-- Senha do site: `GET /api/is-protected` e `POST /api/verify-password` leem o mapa da loja do host (`getTenantSettingsMap`). A decisão de abrir no horário está em `lib/site-release.ts` (relógio do servidor, America/Sao_Paulo). Sem ALTER: chave ausente = desligado.
+- Senha do site: `GET /api/is-protected` e `POST /api/verify-password` leem o mapa da loja do host (`getTenantSettingsMap` em `routes/settings.ts`). A decisão de abrir no horário está em `lib/site-release.ts` (relógio do servidor, America/Sao_Paulo). Sem ALTER: chave ausente = desligado. Na loja 1 o mapa prefere a linha `tenant_loja1`; residual `NULL` ou `''` só entra se não houver linha exata. O upsert dessa loja apaga o residual da chave. O card do admin segue `site` e `release` de `GET /api/is-protected`, não a chave sozinha. Os widgets globais da vitrine leem o mesmo estado no front (`shouldMountStorefrontWidgets`) e não montam na tela de senha nem na espera do GET.
 - OpenAPI cobre só um subconjunto (health/products/pix/orders…); **muitas rotas existem só no Express** — não assumir que Orval cobre tudo.
 
 ## Frontend
 
 - Rotas: `artifacts/ka-imports/src/App.tsx` (wouter). Com manutenção ligada, `App` só monta o `WouterRouter`; `AppOrMaintenance` mostra `MaintenancePage` em qualquer rota que não seja `/admin` ou `/admin/*`. `/admin` continua `QueryClientProvider` + `AppInner`. A tela lê `site_name` e `logo` do `localStorage` `siteSettings` (sem API). Sem logo, a loja principal mostra o wordmark de `/brand/ka/header.svg`; as outras continuam no `BrandLoader`.
+- Link `/:seller`: `SellerPage`, `SellerCheckoutPage` e `ProductDetail` gravam `sellerCode` no render. `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) fazem o mesmo com `rememberSellerFromLink`, antes de qualquer `return`. Slug vazio não apaga. Não há TTL. A Home não mexe nessa chave.
 - Marca: `src/lib/store-logo.ts`. Header, checkout, rodapé, login e manutenção usam `logo` do admin quando existe. Sem ele, só `tenant_loja1` usa o wordmark. Tema `editorial_noir` usa `header-on-dark.svg`. Favicon da aba: `public/tenant-branding.js` (loja 1 → `/brand/ka/favicon.svg` + png 32, apple-touch 180 e manifest; filial → `/favicon.svg`).
 - Manutenção desligada: `MAINTENANCE_MODE_DEFAULT = false` em `src/lib/maintenance.ts` **e** `MAINTENANCE_MODE = false` em `public/tenant-branding.js`. Para ligar de novo, os dois voltam a `true` no mesmo redeploy. `VITE_MAINTENANCE=0` ou `=1` só vale no bundle do Vite; o script público continua no próprio flag.
 - Home: o banner de cima continua primeiro. `HomeHero` entra logo abaixo só na loja 1 com `pharma_compact` e a query limpa, antes das vitrines. Monta o card com o catálogo público já pedido por `useGetProducts` (tenant do domínio). O card grande prefere Tirzepatida ou Retatrutida; sem as duas à venda com foto, usa o mais vendido de qualquer categoria. Sem rota nova. Filial sem preset usa o tema `default`.
@@ -185,6 +197,7 @@ Monorepo **pnpm workspaces** + TypeScript.
 
 - Cloudflare R2 via S3 SDK (`artifacts/api-server/src/lib/r2.ts`).
 - Env: `CLOUDFLARE_R2_*`.
+- O cron `scripts/src/db-backup-r2.mjs` manda o dump para `kaimports-db-backups/mysql/` e espelha a mídia da loja em `media/` sem apagar. Status em `site_settings` (`backup_last_status`), fora da vitrine.
 
 ## Deploy / ambientes conhecidos
 
@@ -194,7 +207,7 @@ Monorepo **pnpm workspaces** + TypeScript.
 | API prod | Rewrite Vercel → `https://lobster-app-7f8c2.ondigitalocean.app/api/...` |
 | SEO | `/robots.txt` estático. `/sitemap.xml` → função `artifacts/ka-imports/api/sitemap.js`. O fallback da SPA já ignora os dois nomes |
 | Railway | `railway.json` continua no repo; a API de produção não usa mais essa URL |
-| Nixpacks | `nixpacks.toml` (Node 22, pnpm 9, filter api-server) |
+| Nixpacks | `nixpacks.toml` (Node 22, pnpm 9, filter api-server, `pnpm install --frozen-lockfile`) |
 | Replit | `.replit` / `replit.md` (legado/dev — docs podem estar desatualizados) |
 
 ## Offline

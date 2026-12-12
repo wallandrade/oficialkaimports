@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { BrandPageLoader } from "@/components/BrandLoader";
-import { SitePasswordGate } from "@/components/SitePasswordGate";
+import { SitePasswordGate, useStorefrontWidgetsAllowed } from "@/components/SitePasswordGate";
 import SocialProofWidget from "@/components/SocialProofWidget";
 import { FlashOfferHost } from "@/components/flash/FlashOfferHost";
 import { captureReferralFromCurrentUrl } from "@/lib/affiliate";
@@ -14,6 +14,7 @@ import { reportClientError } from "@/lib/client-error-reporting";
 import { shouldShowMaintenancePage } from "@/lib/maintenance";
 import { fetchPublicSiteSettings, loadStorefrontSettings } from "@/lib/public-settings";
 import { fallbackSiteName } from "@/lib/store-host";
+import { prefetchActiveSellerWhatsApp } from "@/lib/utils";
 import { isMainStoreFromSettings } from "@/lib/store-theme-preset";
 import { configuredStoreLogo, mainStoreShareImage } from "@/lib/store-logo";
 import StoreConfiguringPage from "@/pages/StoreConfiguringPage";
@@ -349,6 +350,18 @@ function Router() {
   );
 }
 
+function StorefrontWidgets() {
+  const allowed = useStorefrontWidgetsAllowed();
+  const [location] = useLocation();
+  if (!allowed) return null;
+  return (
+    <>
+      {!location.startsWith("/admin") && <SocialProofWidget />}
+      <FlashOfferHost />
+    </>
+  );
+}
+
 function AppInner() {
   const [location] = useLocation();
   const isAdmin = location.startsWith("/admin");
@@ -356,6 +369,11 @@ function AppInner() {
   useEffect(() => {
     captureReferralFromCurrentUrl();
   }, [location]);
+
+  useEffect(() => {
+    if (isAdmin) return;
+    void prefetchActiveSellerWhatsApp();
+  }, [location, isAdmin]);
 
   useEffect(() => {
     let active = true;
@@ -418,9 +436,8 @@ function AppInner() {
     <AppErrorBoundary locationKey={location}>
       <SitePasswordGate>
         <Router />
+        <StorefrontWidgets />
       </SitePasswordGate>
-      {!isAdmin && <SocialProofWidget />}
-      <FlashOfferHost />
     </AppErrorBoundary>
   );
 }

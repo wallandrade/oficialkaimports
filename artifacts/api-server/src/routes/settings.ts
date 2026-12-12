@@ -50,6 +50,7 @@ import {
   SITE_RELEASE_KEYS,
   SITE_RELEASE_MESSAGE_KEY,
 } from "../lib/site-release";
+import { mergeTenantSettingRows } from "../lib/tenant-settings-rows";
 
 const router: IRouter = Router();
 
@@ -144,6 +145,12 @@ const IMAGE_SETTING_KEYS = new Set([
   "catalog_banner_mobile",
 ]);
 
+const HIDDEN_BACKUP_SETTING_KEYS = ["backup_last_status", "backup_alert_last_date"];
+
+function stripHiddenBackupSettings(out: Record<string, string>): void {
+  for (const key of HIDDEN_BACKUP_SETTING_KEYS) delete out[key];
+}
+
 function isTruthySetting(value: string | undefined): boolean {
   return ["1", "true", "on", "yes", "enabled"].includes(String(value || "").trim().toLowerCase());
 }
@@ -200,10 +207,7 @@ async function getTenantSettingsMap(tenantId: string): Promise<Record<string, st
       .where(buildTenantSettingsTenantWhere(tenantId));
   }
 
-  const out: Record<string, string> = {};
-  for (const row of rows) {
-    out[row.key] = row.value;
-  }
+  const out = mergeTenantSettingRows(rows, tenantId, DEFAULT_TENANT_ID);
 
   if (tenantId === DEFAULT_TENANT_ID) {
     const legacyRows = await db.select().from(siteSettingsTable);
@@ -254,6 +258,11 @@ async function upsertTenantSetting(tenantId: string, key: string, value: string)
       .onDuplicateKeyUpdate({
         set: { value, updatedAt: new Date() },
       });
+    // Residual NULL ou '' da mesma chave não pode voltar a ganhar da linha tenant_loja1.
+    await db.delete(tenantSettingsTable).where(and(
+      eq(tenantSettingsTable.key, key),
+      or(isNull(tenantSettingsTable.tenantId), eq(tenantSettingsTable.tenantId, "")),
+    ));
   }
 }
 
@@ -283,6 +292,7 @@ router.get("/settings", async (_req, res) => {
     const themePreset = publicStoreThemePreset(tenantId, allSettings.store_theme_preset);
     if (themePreset) out.store_theme_preset = themePreset;
     Object.assign(out, publicStoreIdentity(tenantId));
+    stripHiddenBackupSettings(out);
     res.json(out);
   } catch {
     res.json({});
@@ -309,6 +319,7 @@ router.get("/admin/settings", requireAdminAuth, async (req, res) => {
     for (const secretKey of [PIX_GATEWAY_SETTING_KEYS.publicKey, PIX_GATEWAY_SETTING_KEYS.secretKey]) {
       if (out[secretKey]) out[secretKey] = maskGatewaySecret(out[secretKey]!);
     }
+    stripHiddenBackupSettings(out);
     res.json(out);
   } catch {
     res.status(500).json({});
