@@ -22,6 +22,7 @@ import {
 } from "../lib/pix-settlement";
 import { rememberGatewayChargeProof } from "../lib/pix-charge-proof";
 import { ensureOrderCommission } from "../lib/affiliates";
+import { syncSellerWeeklyCommission } from "../lib/seller-weekly-commission-sync";
 import { sendOutboundWebhook } from "../lib/outbound-webhook";
 import { scheduleOrderPaidWhatsapp } from "../lib/whatsapp-n8n";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
@@ -335,6 +336,7 @@ router.post("/pix/callback/:token", async (req, res) => {
         notInArray(ordersTable.status, ["paid", "completed"]),
       ));
     if (updatedRowCount(updated) > 0) {
+      await syncSellerWeeklyCommission(row.id);
       await ensureOrderCommission(row.id);
       await enqueueFilialOrderPurchaseRequest(row.id);
       scheduleOrderPaidWhatsapp(row.id);

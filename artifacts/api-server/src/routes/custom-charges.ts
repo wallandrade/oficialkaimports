@@ -12,6 +12,7 @@ import {
   PIX_DURATION_MS,
 } from "../gateway";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
+import { syncSellerWeeklyCommission } from "../lib/seller-weekly-commission-sync";
 import {
   decidePixSettlement,
   pixNoticeLogFields,
@@ -378,6 +379,7 @@ router.post("/custom-charges/callback/:token/:chargeId", async (req, res) => {
           scheduleOrderPaidWhatsapp(charge.orderId);
         }
         if (updatedRowCount(parentUpdate) > 0) {
+          await syncSellerWeeklyCommission(charge.orderId);
           broadcastNotification({ type: newOrderStatus === "paid" ? "order_paid" : "order_status_updated", data: { id: charge.orderId, status: newOrderStatus, tenantId } });
         }
       }
@@ -591,6 +593,7 @@ router.patch("/admin/custom-charges/:id/status", requireAdminAuth, async (req, r
             .set({ status: newOrderStatus, paidAmount: String(totalPaid), updatedAt: new Date() })
             .where(and(eq(ordersTable.id, existing.orderId), eq(ordersTable.tenantId, scoped.scope.tenantId)));
 
+          await syncSellerWeeklyCommission(existing.orderId);
           broadcastNotification({
             type: newOrderStatus === "paid" || newOrderStatus === "completed" ? "order_paid" : "order_status_updated",
             data: { id: existing.orderId, status: newOrderStatus, tenantId: scoped.scope.tenantId },
@@ -667,6 +670,7 @@ router.patch("/admin/custom-charges/:id/proof", requireAdminAuth, async (req, re
           .set({ status: newOrderStatus, paidAmount: String(totalPaid), updatedAt: new Date() })
           .where(and(eq(ordersTable.id, existing.orderId), eq(ordersTable.tenantId, scoped.scope.tenantId)));
 
+        await syncSellerWeeklyCommission(existing.orderId);
         broadcastNotification({
           type: newOrderStatus === "paid" || newOrderStatus === "completed" ? "order_paid" : "order_status_updated",
           data: { id: existing.orderId, status: newOrderStatus, tenantId: scoped.scope.tenantId },

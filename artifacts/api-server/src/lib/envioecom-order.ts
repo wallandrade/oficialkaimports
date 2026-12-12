@@ -16,6 +16,7 @@ import {
   type EnvioEcomHistoryEvent,
 } from "./envioecom-status";
 import { allocateOrderLogistics, completeOrderLogistics } from "./order-logistics";
+import { syncSellerWeeklyCommission } from "./seller-weekly-commission-sync";
 import { ensureOrderMarkedEnviado } from "./order-enviado";
 import { markOpenReshipmentSentIfLabeled } from "./reshipments";
 import { grantInsuranceCashbackIfEligible } from "./customer-wallet";
@@ -143,6 +144,7 @@ export async function persistEnvioEcomShipment(order: typeof ordersTable.$inferS
   const shouldComplete = shouldMarkCompletedFromStatus(status);
   if (shouldComplete && order.status !== "cancelled" && order.status !== "completed") {
     await db.update(ordersTable).set({ status: "completed", updatedAt: now }).where(eq(ordersTable.id, order.id));
+    await syncSellerWeeklyCommission(order.id);
   }
   if (shouldComplete) {
     try {

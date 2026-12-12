@@ -1,12 +1,13 @@
 # Arquitetura — KA Imports
 
-> **Última atualização:** 2026-12-01
+> **Última atualização:** 2026-12-12
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-12 | Meta semanal de comissão | Colunas no boot (`runtime-schema`): `sellers.commission_mode`, `sellers.weekly_goal_tiers`, `orders.paid_at`, `seller_commission_payments.applied_rate`. Regra pura em `seller-weekly-goal.ts`; gravação em `seller-weekly-commission-sync.ts`. `GET /api/admin/seller-weekly-goal`. Card `SellerWeeklyGoalCard` acima do filtro da Visão Geral | Lote de vendedor `flat` continua por `created_at` e snapshot da criação. Sem tabela nova |
 | 2026-12-01 | Link do vendedor em ofertas e categoria | `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) gravam o slug no render com `rememberSellerFromLink`, antes de qualquer `return`. As outras rotas `/:seller` já gravavam | API, rodízio e a Home |
 | 2026-11-28 | Widgets globais dentro do gate da senha | `AppInner` monta `SocialProofWidget` e `FlashOfferHost` como filhos do `SitePasswordGate`. O contexto só libera com `shouldMountStorefrontWidgets` (`src/lib/site-widget-access.ts`) | `PaymentPasswordGate`. A vitrine ainda aparece enquanto o GET carrega, como antes. Toaster continua fora |
 | 2026-11-28 | Leitura de `tenant_settings` da loja 1 prefere a linha exata | `mergeTenantSettingRows` em `getTenantSettingsMap` de `routes/settings.ts`. Upsert da loja 1 apaga residual `NULL`/`''` da mesma chave depois de gravar `tenant_loja1` e o espelho em `site_settings`. O admin da liberação espera cada PUT/DELETE e consulta `GET /api/is-protected` | O `getTenantSettingsMap` de `envioecom-config.ts`. Filiais. `DELETE` da setting continua apagando a linha exata e o residual. Esta linha não mexe no boot |

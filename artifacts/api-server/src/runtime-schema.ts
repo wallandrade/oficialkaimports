@@ -300,6 +300,10 @@ async function ensureOrdersColumns(databaseName: string): Promise<void> {
       sql: "ALTER TABLE orders ADD COLUMN seller_commission_paid_at TIMESTAMP NULL",
     },
     {
+      name: "paid_at",
+      sql: "ALTER TABLE orders ADD COLUMN paid_at TIMESTAMP NULL",
+    },
+    {
       name: "seller_source",
       sql: "ALTER TABLE orders ADD COLUMN seller_source VARCHAR(16) NULL",
     },
@@ -406,6 +410,15 @@ async function ensureOrdersColumns(databaseName: string): Promise<void> {
     `);
   }
 
+  if (await columnExists("orders", "paid_at", databaseName)) {
+    await pool.query(`
+      UPDATE orders
+      SET paid_at = created_at
+      WHERE paid_at IS NULL
+        AND status IN ('paid', 'completed')
+    `);
+  }
+
   if (!(await indexExists("orders", "orders_guest_access_token_unique", databaseName))) {
     try {
       await pool.query("ALTER TABLE orders ADD UNIQUE KEY orders_guest_access_token_unique (guest_access_token)");
@@ -485,6 +498,14 @@ async function ensureSellersColumns(databaseName: string): Promise<void> {
     {
       name: "commission_rate",
       sql: "ALTER TABLE sellers ADD COLUMN commission_rate DECIMAL(5,2) NOT NULL DEFAULT 5.00",
+    },
+    {
+      name: "commission_mode",
+      sql: "ALTER TABLE sellers ADD COLUMN commission_mode VARCHAR(16) NOT NULL DEFAULT 'flat'",
+    },
+    {
+      name: "weekly_goal_tiers",
+      sql: "ALTER TABLE sellers ADD COLUMN weekly_goal_tiers JSON NULL",
     },
   ];
 
@@ -673,6 +694,7 @@ async function ensureSellerCommissionPaymentsTable(databaseName: string): Promis
         period_start TIMESTAMP NULL,
         period_end TIMESTAMP NULL,
         total_amount DECIMAL(10,2) NOT NULL,
+        applied_rate DECIMAL(5,2) NULL,
         order_count INT NOT NULL,
         status VARCHAR(32) NOT NULL DEFAULT 'open',
         payment_method VARCHAR(64) NULL,
@@ -696,6 +718,7 @@ async function ensureSellerCommissionPaymentsTable(databaseName: string): Promis
     { name: "payment_method", sql: "ALTER TABLE seller_commission_payments ADD COLUMN payment_method VARCHAR(64) NULL" },
     { name: "paid_at", sql: "ALTER TABLE seller_commission_payments ADD COLUMN paid_at TIMESTAMP NULL" },
     { name: "notes", sql: "ALTER TABLE seller_commission_payments ADD COLUMN notes TEXT NULL" },
+    { name: "applied_rate", sql: "ALTER TABLE seller_commission_payments ADD COLUMN applied_rate DECIMAL(5,2) NULL" },
   ];
 
   for (const definition of definitions) {

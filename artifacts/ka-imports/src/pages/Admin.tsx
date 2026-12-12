@@ -9,6 +9,7 @@ import {
   splitShipQueueOrders,
 } from "@/lib/ship-queue-columns";
 import { AdminFlashOffersPanel } from "@/components/admin/AdminFlashOffersPanel";
+import { SellerWeeklyGoalCard, type SellerWeeklyGoal } from "@/components/admin/SellerWeeklyGoalCard";
 import { WhatsappN8nSettings } from "@/components/admin/WhatsappN8nSettings";
 import { ShopeeRouteBadge, ShopeeRouteOrderControls, ShopeeRouteSettingsCard } from "@/components/admin/ShopeeRouteAdmin";
 import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
@@ -1600,15 +1601,25 @@ interface SellerCommissionPendingOrder {
   commissionAmount: number;
 }
 
+interface SellerCommissionBatchOrder {
+  id: string;
+  clientName: string;
+  total: number;
+  sellerCommissionRateSnapshot: number;
+  commissionAmount: number;
+}
+
 interface SellerCommissionPaymentBatch {
   id: string;
   sellerCode: string;
   orderIds: string[];
+  orders?: SellerCommissionBatchOrder[];
   periodStartDate: string | null;
   periodEndDate: string | null;
   periodStart: string | null;
   periodEnd: string | null;
   totalAmount: number;
+  appliedRate?: number | null;
   orderCount: number;
   status: string;
   paymentMethod: string | null;
@@ -1616,6 +1627,13 @@ interface SellerCommissionPaymentBatch {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface CommissionWeeklyTierInfo {
+  enabled: boolean;
+  sellerCode?: string | null;
+  lastClosedWeek?: { start: string; end: string; label: string };
+  currentWeek?: { start: string; end: string; label: string };
 }
 
 interface SocialProofSettings {
@@ -2358,6 +2376,8 @@ export default function Admin() {
   const [sellerAllCharges, setSellerAllCharges] = useState<CustomCharge[]>([]);
   const [commissionPendingOrders, setCommissionPendingOrders] = useState<SellerCommissionPendingOrder[]>([]);
   const [commissionBatches, setCommissionBatches] = useState<SellerCommissionPaymentBatch[]>([]);
+  const [commissionWeeklyTier, setCommissionWeeklyTier] = useState<CommissionWeeklyTierInfo | null>(null);
+  const [weeklyGoal, setWeeklyGoal] = useState<SellerWeeklyGoal | null>(null);
   const [commissionPaymentsLoading, setCommissionPaymentsLoading] = useState(false);
   const [commissionPaymentsCreating, setCommissionPaymentsCreating] = useState(false);
   const [commissionPaymentsPayingId, setCommissionPaymentsPayingId] = useState<string | null>(null);
@@ -2745,6 +2765,7 @@ export default function Admin() {
   const [clientErrors, setClientErrors] = useState<ClientErrorEvent[]>([]);
   const [clientErrorsLoading, setClientErrorsLoading] = useState(false);
   const sseRef = useRef<EventSource | null>(null);
+  const fetchWeeklyGoalRef = useRef<() => void>(() => {});
   const sseReconnectTimerRef = useRef<number | null>(null);
   const sseResumeOnVisibleRef = useRef<(() => void) | null>(null);
   const sseUnauthorizedRef = useRef(false);
@@ -3587,9 +3608,14 @@ export default function Admin() {
       const data = await res.json() as {
         pendingOrders: SellerCommissionPendingOrder[];
         batches: SellerCommissionPaymentBatch[];
+        weeklyTier?: CommissionWeeklyTierInfo;
       };
       setCommissionPendingOrders(data.pendingOrders || []);
       setCommissionBatches(data.batches || []);
+      setCommissionWeeklyTier(data.weeklyTier || { enabled: false });
+      if (data.weeklyTier?.enabled && data.weeklyTier.sellerCode && commissionSellerFilter === "all") {
+        setCommissionSellerFilter(data.weeklyTier.sellerCode);
+      }
       setCommissionSelectedOrderIds((data.pendingOrders || []).map((order) => order.id));
       const uniqueSellerCodes = Array.from(new Set((data.pendingOrders || []).map((order) => String(order.sellerCode || "").trim()).filter(Boolean)));
       if (commissionSellerFilter === "all" && uniqueSellerCodes.length === 1) {
@@ -3602,11 +3628,15 @@ export default function Admin() {
   }, [commissionSellerFilter, commissionDateFrom, commissionDateTo, handleUnauthorized]);
 
   const createCommissionPaymentBatch = useCallback(async () => {
-    if (commissionSelectedOrderIds.length === 0) {
+    const weeklyClose = commissionWeeklyTier?.enabled === true;
+    if (!weeklyClose && commissionSelectedOrderIds.length === 0) {
       toast.error("Selecione ao menos um pedido elegível.");
       return;
     }
-    if (commissionSellerFilter === "all") {
+    const sellerForBatch = commissionSellerFilter !== "all"
+      ? commissionSellerFilter
+      : (commissionWeeklyTier?.sellerCode || "");
+    if (!sellerForBatch || sellerForBatch === "all") {
       toast.error("Selecione um vendedor para criar o lote.");
       return;
     }
@@ -3617,10 +3647,10 @@ export default function Admin() {
         method: "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({
-          sellerCode: commissionSellerFilter,
+          sellerCode: sellerForBatch,
           dateFrom: commissionDateFrom,
           dateTo: commissionDateTo,
-          orderIds: commissionSelectedOrderIds,
+          orderIds: weeklyClose ? [] : commissionSelectedOrderIds,
         }),
       });
       if (res.status === 401) { handleUnauthorized(); return; }
@@ -3637,7 +3667,7 @@ export default function Admin() {
     } finally {
       setCommissionPaymentsCreating(false);
     }
-  }, [commissionSelectedOrderIds, commissionSellerFilter, commissionDateFrom, commissionDateTo, handleUnauthorized, fetchCommissionPayments]);
+  }, [commissionSelectedOrderIds, commissionSellerFilter, commissionDateFrom, commissionDateTo, commissionWeeklyTier, handleUnauthorized, fetchCommissionPayments]);
 
   const markCommissionBatchPaid = useCallback(async (batchId: string) => {
     setCommissionPaymentsPayingId(batchId);
@@ -3687,6 +3717,25 @@ export default function Admin() {
     } catch { /* silent */ }
     finally { setStatsLoading(false); }
   }, [statsDateFrom, statsDateTo, statsSeller, handleUnauthorized]);
+
+  const fetchWeeklyGoal = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (hasGlobalAccess && statsSeller !== "all") params.set("sellerCode", statsSeller);
+      if (hasGlobalAccess && statsSeller === "all") {
+        setWeeklyGoal(null);
+        return;
+      }
+      const res = await fetch(`${BASE}/api/admin/seller-weekly-goal?${params.toString()}`, { headers: authHeaders(), cache: "no-store" });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (!res.ok) { setWeeklyGoal(null); return; }
+      const data = await res.json() as SellerWeeklyGoal;
+      setWeeklyGoal(data.enabled ? data : null);
+    } catch {
+      setWeeklyGoal(null);
+    }
+  }, [hasGlobalAccess, statsSeller, handleUnauthorized]);
+  fetchWeeklyGoalRef.current = fetchWeeklyGoal;
 
   const fetchUsers = useCallback(async () => {
     if (!isPrimary) return;
@@ -5979,6 +6028,7 @@ export default function Admin() {
           fetchRecurringCustomers();
           fetchStatsData();
           fetchSellerData();
+          fetchWeeklyGoalRef.current();
           showPushNotification("KA Imports — PIX Confirmado! ✅", message);
         } else if (event.type === "order_status_updated") {
           message = `Pedido atualizado`;
@@ -5986,6 +6036,7 @@ export default function Admin() {
           fetchRecurringCustomers();
           fetchStatsData();
           fetchSellerData();
+          fetchWeeklyGoalRef.current();
         } else if (event.type === "charge_paid") {
           message = `Cobrança paga`;
           fetchCharges(true);
@@ -5996,6 +6047,7 @@ export default function Admin() {
         } else if (event.type === "order_updated") {
           fetchOrders(true);
           fetchRecurringCustomers();
+          fetchWeeklyGoalRef.current();
         } else if (event.type === "support_ticket_created") {
           const d = event.data as { id?: string; orderId?: string; clientName?: string };
           const orderLabel = d.orderId ? `pedido ${String(d.orderId).slice(0, 8)}` : "pedido";
@@ -6210,6 +6262,10 @@ export default function Admin() {
   }, [authChecked, tab, commissionSellerFilter, commissionDateFrom, commissionDateTo, fetchCommissionPayments]);
 
   // Stats panel: independent fetch triggered by its own filters
+  useEffect(() => {
+    if (authChecked) fetchWeeklyGoal();
+  }, [authChecked, fetchWeeklyGoal]);
+
   useEffect(() => {
     if (authChecked) fetchStatsData();
   }, [authChecked, statsDateFrom, statsDateTo, statsSeller, fetchStatsData]);
@@ -7180,16 +7236,27 @@ export default function Admin() {
     } catch { toast.error("Erro ao remover vendedor."); }
   };
 
-  const updateSellerCommission = async (slug: string, whatsapp: string, hasCommission: boolean, commissionRate: number) => {
+  const updateSellerCommission = async (
+    slug: string,
+    whatsapp: string,
+    hasCommission: boolean,
+    commissionRate: number,
+    weekly?: { commissionMode: "flat" | "weekly_tier"; weeklyGoalTiers: Array<{ min: number; max: number | null; rate: number }> | null },
+  ) => {
     const clean = String(slug || "").trim().toLowerCase();
     if (!clean) return;
     setSellerCommissionUpdatingSlug(clean);
     try {
       const normalizedRate = hasCommission ? Math.max(0, Number(commissionRate || 0)) : 0;
+      const body: Record<string, unknown> = { slug: clean, whatsapp: whatsapp || "", hasCommission, commissionRate: normalizedRate };
+      if (weekly) {
+        body.commissionMode = weekly.commissionMode;
+        body.weeklyGoalTiers = weekly.commissionMode === "weekly_tier" ? weekly.weeklyGoalTiers : null;
+      }
       const res = await fetch(`${BASE}/api/admin/sellers`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ slug: clean, whatsapp: whatsapp || "", hasCommission, commissionRate: normalizedRate }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
         toast.error("Erro ao atualizar comissão do vendedor.");
@@ -8128,6 +8195,7 @@ export default function Admin() {
 
         {/* ── Dashboard Stats ─────────────────────────────────────────────── */}
         <div className="bg-white rounded-2xl border border-border/60 shadow-sm p-5 mb-6">
+          {weeklyGoal?.enabled ? <SellerWeeklyGoalCard goal={weeklyGoal} /> : null}
           {/* Filter row */}
           <div className="flex flex-wrap items-center gap-3 mb-5">
             <div className="flex items-center gap-2">
@@ -8715,6 +8783,7 @@ export default function Admin() {
             onRefresh={fetchCommissionPayments}
             onCreateBatch={createCommissionPaymentBatch}
             onMarkPaid={markCommissionBatchPaid}
+            weeklyTier={commissionWeeklyTier}
             creating={commissionPaymentsCreating}
             payingId={commissionPaymentsPayingId}
             paymentMethod={commissionPaymentMethod}
@@ -8759,6 +8828,7 @@ export default function Admin() {
             charges={sellerAllCharges}
             isPrimary={isPrimary}
             canManageSellerLinks={canManageSellerLinks}
+            allowWeeklyTier={adminTenantId !== "tenant_fh-imports"}
             currentUsername={currentUsername}
           />
         ) : tab === "affiliates" && canManageAffiliatesTab ? (
@@ -18626,7 +18696,13 @@ function SellerAnalyticsCard({ seller, orders, charges }: { seller: SavedSellerI
   );
 }
 
-function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInput, sellerWhatsappInput, setSellerWhatsappInput, sellerHasCommissionInput, setSellerHasCommissionInput, sellerCommissionRateInput, setSellerCommissionRateInput, saveSeller, updateSellerCommission, sellerCommissionUpdatingSlug, removeSeller, copySeller, copiedSeller, orders, charges, isPrimary, canManageSellerLinks, currentUsername }: {
+const DEFAULT_SELLER_WEEKLY_TIERS = [
+  { min: 0, max: 49999.99, rate: 3 },
+  { min: 50000, max: 69999.99, rate: 4 },
+  { min: 70000, max: null as number | null, rate: 5 },
+];
+
+function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInput, sellerWhatsappInput, setSellerWhatsappInput, sellerHasCommissionInput, setSellerHasCommissionInput, sellerCommissionRateInput, setSellerCommissionRateInput, saveSeller, updateSellerCommission, sellerCommissionUpdatingSlug, removeSeller, copySeller, copiedSeller, orders, charges, isPrimary, canManageSellerLinks, allowWeeklyTier, currentUsername }: {
   siteOrigin: string;
   savedSellersList: SavedSellerItem[];
   sellerInput: string; setSellerInput: (v: string) => void;
@@ -18634,17 +18710,26 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
   sellerHasCommissionInput: boolean; setSellerHasCommissionInput: (v: boolean) => void;
   sellerCommissionRateInput: string; setSellerCommissionRateInput: (v: string) => void;
   saveSeller: (s: string, w: string, hasCommission: boolean, commissionRate: number) => void; removeSeller: (s: string) => void;
-  updateSellerCommission: (slug: string, whatsapp: string, hasCommission: boolean, commissionRate: number) => Promise<boolean>;
+  updateSellerCommission: (
+    slug: string,
+    whatsapp: string,
+    hasCommission: boolean,
+    commissionRate: number,
+    weekly?: { commissionMode: "flat" | "weekly_tier"; weeklyGoalTiers: Array<{ min: number; max: number | null; rate: number }> | null },
+  ) => Promise<boolean | undefined>;
   sellerCommissionUpdatingSlug: string | null;
   copySeller: (s: string) => void; copiedSeller: string | null;
   orders: AdminOrder[]; charges: CustomCharge[];
   canManageSellerLinks: boolean;
+  allowWeeklyTier: boolean;
   isPrimary: boolean; currentUsername: string;
 }) {
   const [copiedPaymentLink, setCopiedPaymentLink] = useState<string | null>(null);
   const [editingCommissionSlug, setEditingCommissionSlug] = useState<string | null>(null);
   const [editingHasCommission, setEditingHasCommission] = useState(true);
   const [editingCommissionRate, setEditingCommissionRate] = useState("5");
+  const [editingCommissionMode, setEditingCommissionMode] = useState<"flat" | "weekly_tier">("flat");
+  const [editingWeeklyTiers, setEditingWeeklyTiers] = useState(DEFAULT_SELLER_WEEKLY_TIERS);
 
   const copyPaymentLink = (slug: string) => {
     const url = `${siteOrigin}/pagamento?seller=${slug}`;
@@ -18658,12 +18743,20 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
     setEditingCommissionSlug(seller.slug);
     setEditingHasCommission(!!seller.hasCommission);
     setEditingCommissionRate(String(Number(seller.commissionRate || 0)));
+    const mode = seller.commissionMode === "weekly_tier" ? "weekly_tier" : "flat";
+    setEditingCommissionMode(mode);
+    const tiers = Array.isArray(seller.weeklyGoalTiers) && seller.weeklyGoalTiers.length > 0
+      ? seller.weeklyGoalTiers.map((tier) => ({ min: Number(tier.min) || 0, max: tier.max == null ? null : Number(tier.max), rate: Number(tier.rate) || 0 }))
+      : DEFAULT_SELLER_WEEKLY_TIERS.map((tier) => ({ ...tier }));
+    setEditingWeeklyTiers(tiers);
   };
 
   const cancelCommissionEdit = () => {
     setEditingCommissionSlug(null);
     setEditingHasCommission(true);
     setEditingCommissionRate("5");
+    setEditingCommissionMode("flat");
+    setEditingWeeklyTiers(DEFAULT_SELLER_WEEKLY_TIERS.map((tier) => ({ ...tier })));
   };
 
   // All seller slugs: those registered + those in orders (in case they were added manually)
@@ -18673,7 +18766,7 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
   // Build full list: registered sellers first, then any from orders not yet registered
   const allSellers: SavedSellerItem[] = allSlugs.map((slug) => {
     const found = savedSellersList.find((s) => s.slug === slug);
-    return found ?? { slug, whatsapp: "", hasCommission: true, commissionRate: 5 };
+    return found ?? { slug, whatsapp: "", hasCommission: true, commissionRate: 5, commissionMode: "flat" };
   });
 
   // For non-primary users, only show their own seller entry.
@@ -18758,7 +18851,7 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
 
         {visibleSellers.length > 0 ? (
           <div className="space-y-2">
-            {visibleSellers.map(({ slug, whatsapp, hasCommission, commissionRate }) => {
+            {visibleSellers.map(({ slug, whatsapp, hasCommission, commissionRate, commissionMode }) => {
               const storeUrl      = `${siteOrigin}/${slug}`;
               const paymentUrl    = `${siteOrigin}/pagamento?seller=${slug}`;
               return (
@@ -18791,13 +18884,86 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
                           className="h-7 w-24 px-2 rounded-md border border-border bg-white text-xs outline-none focus:border-primary disabled:bg-muted/50"
                         />
                         <span className="text-xs text-muted-foreground">%</span>
+                        {allowWeeklyTier && canManageSellerLinks && (
+                          <label className="flex items-center gap-2 text-xs text-amber-800">
+                            <input
+                              type="checkbox"
+                              checked={editingCommissionMode === "weekly_tier"}
+                              onChange={(event) => {
+                                const enabled = event.target.checked;
+                                setEditingCommissionMode(enabled ? "weekly_tier" : "flat");
+                                if (enabled && editingWeeklyTiers.length === 0) {
+                                  setEditingWeeklyTiers(DEFAULT_SELLER_WEEKLY_TIERS.map((tier) => ({ ...tier })));
+                                }
+                              }}
+                            />
+                            Meta semanal
+                          </label>
+                        )}
+                        {allowWeeklyTier && canManageSellerLinks && editingCommissionMode === "weekly_tier" && (
+                          <div className="w-full space-y-1">
+                            {editingWeeklyTiers.map((tier, index) => (
+                              <div key={`${tier.min}-${index}`} className="flex flex-wrap items-center gap-1 text-xs">
+                                <span>De</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={tier.min}
+                                  onChange={(event) => {
+                                    const min = Number(event.target.value);
+                                    setEditingWeeklyTiers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, min } : item));
+                                  }}
+                                  className="h-7 w-24 px-2 rounded-md border border-border bg-white outline-none focus:border-primary"
+                                />
+                                <span>até</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={tier.max ?? ""}
+                                  placeholder="sem teto"
+                                  onChange={(event) => {
+                                    const raw = event.target.value;
+                                    const max = raw === "" ? null : Number(raw);
+                                    setEditingWeeklyTiers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, max } : item));
+                                  }}
+                                  className="h-7 w-24 px-2 rounded-md border border-border bg-white outline-none focus:border-primary"
+                                />
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={tier.rate}
+                                  onChange={(event) => {
+                                    const rate = Number(event.target.value);
+                                    setEditingWeeklyTiers((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, rate } : item));
+                                  }}
+                                  className="h-7 w-16 px-2 rounded-md border border-border bg-white outline-none focus:border-primary"
+                                />
+                                <span>%</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"
                           className="h-7 px-2 text-xs gap-1"
                           disabled={sellerCommissionUpdatingSlug === slug || (editingHasCommission && Number(editingCommissionRate || 0) < 0)}
                           onClick={async () => {
-                            const ok = await updateSellerCommission(slug, whatsapp || "", editingHasCommission, Number(editingCommissionRate || 0));
+                            const ok = await updateSellerCommission(
+                              slug,
+                              whatsapp || "",
+                              editingHasCommission,
+                              Number(editingCommissionRate || 0),
+                              allowWeeklyTier
+                                ? {
+                                    commissionMode: editingCommissionMode,
+                                    weeklyGoalTiers: editingCommissionMode === "weekly_tier" ? editingWeeklyTiers : null,
+                                  }
+                                : undefined,
+                            );
                             if (ok) cancelCommissionEdit();
                           }}
                         >
@@ -18818,6 +18984,7 @@ function SellersPanel({ siteOrigin, savedSellersList, sellerInput, setSellerInpu
                     ) : (
                       <p className="text-xs text-amber-700">
                         Comissão: {hasCommission ? `${Number(commissionRate || 0).toFixed(2)}%` : "sem comissão"}
+                        {commissionMode === "weekly_tier" ? " · meta semanal" : ""}
                       </p>
                     )}
                   </div>
@@ -18928,6 +19095,7 @@ function CommissionPaymentsPanel({
   onRefresh,
   onCreateBatch,
   onMarkPaid,
+  weeklyTier,
   creating,
   payingId,
   paymentMethod,
@@ -18950,6 +19118,7 @@ function CommissionPaymentsPanel({
   onRefresh: () => void;
   onCreateBatch: () => void;
   onMarkPaid: (batchId: string) => void;
+  weeklyTier: CommissionWeeklyTierInfo | null;
   creating: boolean;
   payingId: string | null;
   paymentMethod: string;
@@ -18976,7 +19145,11 @@ function CommissionPaymentsPanel({
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-foreground">Controle de comissões</h2>
-          <p className="text-sm text-muted-foreground">Selecione os pedidos elegíveis, crie o lote e marque o pagamento quando o repasse for feito.</p>
+          <p className="text-sm text-muted-foreground">
+            {weeklyTier?.enabled
+              ? "Na meta semanal, o lote fecha a semana inteira já encerrada e trava a taxa de todos os pedidos."
+              : "Selecione os pedidos elegíveis, crie o lote e marque o pagamento quando o repasse for feito."}
+          </p>
         </div>
         <div className="flex gap-2">
           <button onClick={onRefresh} className="h-10 px-3 rounded-xl border-2 border-border bg-white hover:bg-muted text-sm flex items-center gap-1.5">
@@ -18984,6 +19157,25 @@ function CommissionPaymentsPanel({
           </button>
         </div>
       </div>
+
+      {weeklyTier?.enabled && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-2">
+          <p className="font-semibold">Fechamento da meta semanal</p>
+          <p>Escolha uma segunda e o domingo seguinte, depois que a semana já terminou. O lote inclui todos os pedidos pagos dessa semana. A taxa travada não muda se a faixa subir depois.</p>
+          {weeklyTier.lastClosedWeek ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDateFrom(weeklyTier.lastClosedWeek?.start || "");
+                setDateTo(weeklyTier.lastClosedWeek?.end || "");
+              }}
+              className="h-9 px-3 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-amber-900"
+            >
+              Usar última semana encerrada{weeklyTier.lastClosedWeek.label ? ` · ${weeklyTier.lastClosedWeek.label}` : ""}
+            </button>
+          ) : null}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
         <div className="rounded-2xl border border-border bg-card p-4">
@@ -19039,9 +19231,9 @@ function CommissionPaymentsPanel({
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Observação</p>
             <input value={paymentNotes} onChange={(e) => setPaymentNotes(e.target.value)} placeholder="Ex: fechamento quinzenal" className="h-10 w-full rounded-xl border border-border bg-white px-3 text-sm" />
           </div>
-          <Button onClick={onCreateBatch} disabled={creating || selectedOrderIds.length === 0 || sellerFilter === "all"} className="h-10 min-w-[180px]">
+          <Button onClick={onCreateBatch} disabled={creating || (!weeklyTier?.enabled && (selectedOrderIds.length === 0 || sellerFilter === "all"))} className="h-10 min-w-[180px]">
             {creating ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <DollarSign className="w-4 h-4 mr-2" />}
-            Criar lote
+            {weeklyTier?.enabled ? "Fechar semana" : "Criar lote"}
           </Button>
         </div>
       </div>
@@ -19105,13 +19297,29 @@ function CommissionPaymentsPanel({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold">{batch.sellerCode}</p>
-                    <p className="text-xs text-muted-foreground">{batch.orderCount} pedido(s) · {formatCurrency(batch.totalAmount)}</p>
+                    <p className="text-xs text-muted-foreground">{batch.orderCount} pedido(s)</p>
+                    <p className="text-sm font-bold text-foreground">Total travado {formatCurrency(batch.totalAmount)}</p>
+                    {batch.appliedRate != null ? (
+                      <p className="text-xs font-semibold text-amber-800">Taxa travada {Number(batch.appliedRate).toFixed(2)}%</p>
+                    ) : null}
                     <p className="text-[11px] text-muted-foreground mt-0.5">Criado em {formatDateBR(batch.createdAt)}</p>
                   </div>
                   <span className={`text-xs font-semibold px-2 py-1 rounded-full border ${batch.status === "paid" ? "bg-green-100 text-green-700 border-green-200" : "bg-amber-100 text-amber-700 border-amber-200"}`}>
                     {batch.status === "paid" ? "Pago" : "Aberto"}
                   </span>
                 </div>
+                {batch.orders && batch.orders.length > 0 ? (
+                  <div className="space-y-1 rounded-lg bg-muted/30 p-2">
+                    {batch.orders.map((order) => (
+                      <div key={order.id} className="flex items-start justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate">{order.clientName}</span>
+                        <span className="shrink-0 text-right text-muted-foreground">
+                          {Number(order.sellerCommissionRateSnapshot || 0).toFixed(2)}% · {formatCurrency(order.commissionAmount)} sobre {formatCurrency(order.total)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 {batch.notes ? <p className="text-xs text-muted-foreground">Obs.: {batch.notes}</p> : null}
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {batch.periodStartDate || batch.periodStart ? <span className="px-2 py-1 rounded-full border border-border bg-muted/30">De {formatDateOnlyLocal(batch.periodStartDate || batch.periodStart)}</span> : null}

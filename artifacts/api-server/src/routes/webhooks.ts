@@ -16,6 +16,7 @@ import { db, ordersTable, customChargesTable, raffleReservationsTable } from "@w
 import { and, eq, notInArray } from "drizzle-orm";
 import { broadcastNotification } from "./notifications";
 import { ensureOrderCommission } from "../lib/affiliates";
+import { syncSellerWeeklyCommission } from "../lib/seller-weekly-commission-sync";
 import { sendOutboundWebhook } from "../lib/outbound-webhook";
 import { scheduleOrderPaidWhatsapp } from "../lib/whatsapp-n8n";
 import { requirePrimaryAdmin } from "./admin-auth";
@@ -126,6 +127,8 @@ async function settleMatchedOrder(notice: PixNotice, authenticated: boolean): Pr
     return { httpStatus: 200, body: { ok: true, matched: true, duplicate: true } };
   }
 
+  await syncSellerWeeklyCommission(row.id);
+
   if (decision.action === "pay") {
     await ensureOrderCommission(row.id);
     await enqueueFilialOrderPurchaseRequest(row.id);
@@ -224,6 +227,7 @@ async function settleMatchedCharge(notice: PixNotice, authenticated: boolean): P
           notInArray(ordersTable.status, ["paid", "completed"]),
         ));
       if (updatedRowCount(parentUpdate) > 0) {
+        await syncSellerWeeklyCommission(row.orderId);
         broadcastNotification({
           type: newOrderStatus === "paid" ? "order_paid" : "order_status_updated",
           data: { id: row.orderId, status: newOrderStatus, tenantId },
@@ -415,6 +419,7 @@ router.post("/webhook/pix/order/:token/:orderId", async (req, res) => {
       res.json({ ok: true, duplicate: true });
       return;
     }
+    await syncSellerWeeklyCommission(orderId);
     await ensureOrderCommission(orderId);
     await enqueueFilialOrderPurchaseRequest(orderId);
     await allocateOrderLogistics(orderId);

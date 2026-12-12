@@ -7,6 +7,7 @@ import {
   grantInsuranceCashbackIfEligible,
 } from "./customer-wallet";
 import { allocateOrderLogistics, completeOrderLogistics } from "./order-logistics";
+import { syncSellerWeeklyCommission } from "./seller-weekly-commission-sync";
 import {
   isEnvioEcomCancelledStatus,
   isLabelBlockedStatus,
@@ -173,6 +174,7 @@ export async function rollupOrderFromPackages(
 
   if (allPackagesDelivered(rows) && order.status !== "cancelled" && order.status !== "completed") {
     await db.update(ordersTable).set({ status: "completed", updatedAt: now }).where(eq(ordersTable.id, order.id));
+    await syncSellerWeeklyCommission(order.id);
     try {
       await grantInsuranceCashbackIfEligible({ ...order, status: "completed" });
     } catch (err) {
