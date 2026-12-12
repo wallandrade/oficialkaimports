@@ -4261,8 +4261,10 @@ router.patch("/admin/orders/:id/enviado", requireAdminAuth, async (req, res) => 
     }
 
     if (enviado) {
+      let stockWaived = false;
       try {
-        await ensureOrderMarkedEnviado(id, adminScope.tenantId, pickYuryInventoryPassword(req.body) || undefined);
+        const marked = await ensureOrderMarkedEnviado(id, adminScope.tenantId, pickYuryInventoryPassword(req.body) || undefined);
+        stockWaived = marked.stockWaived;
       } catch (err) {
         if (err instanceof OrderEnviadoError) {
           const status = statusForOrderEnviadoError(err.code);
@@ -4295,7 +4297,7 @@ router.patch("/admin/orders/:id/enviado", requireAdminAuth, async (req, res) => 
           payload: { from: wasEnviado, to: persistedEnviado },
         });
       }
-      res.json({ ok: true, id, enviado: true });
+      res.json({ ok: true, id, enviado: true, stockWaived });
       return;
     }
 

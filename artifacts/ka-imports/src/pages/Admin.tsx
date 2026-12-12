@@ -16106,12 +16106,12 @@ function OrdersPanel({
       ? ((order as { packages?: Array<{ inventoryPool?: string; items?: Array<{ productId?: string | null; productName?: string; quantity?: number }> }> }).packages || [])
       : [];
 
-    // Verify stock before marking as enviado. Motoboy/Minas puxa a Yury na hora
-    // (não usa a lista da aba nem o espelho de até 3 min). "T.G" vale como "TG".
-    // No dividido, cada pacote confere o próprio depósito.
+    // Motoboy marca enviado mesmo sem saldo. Os outros depósitos continuam
+    // conferindo antes do clique. No dividido, só o pacote que não é Motoboy trava.
     if (novoValor && splitPackages.length >= 2) {
       for (const pkg of splitPackages) {
         const pkgPool = parseKaExitPool(pkg.inventoryPool) || "loja";
+        if (pkgPool === "motoboy") continue;
         const stockCheck = verifyOrderStock(
           orderId,
           pkgPool,
@@ -16128,7 +16128,7 @@ function OrdersPanel({
           return;
         }
       }
-    } else if (novoValor) {
+    } else if (novoValor && pool !== "motoboy") {
       const stockCheck = verifyOrderStock(
         orderId,
         pool,
@@ -16164,7 +16164,7 @@ function OrdersPanel({
         const data = await res.json() as { message?: string; error?: string };
         throw new Error(data?.message || "Erro ao atualizar status de envio");
       }
-      const data = await res.json().catch(() => ({})) as { enviado?: boolean };
+      const data = await res.json().catch(() => ({})) as { enviado?: boolean; stockWaived?: boolean };
       const confirmado = typeof data?.enviado === "boolean" ? data.enviado : novoValor;
       onSetOrderEnviado(orderId, confirmado);
       setEnviados(prev => ({ ...prev, [orderId]: confirmado }));
@@ -16174,7 +16174,11 @@ function OrdersPanel({
       // Keep local state briefly to avoid UI flip from stale background refreshes.
       setEnviadoLockUntil((prev) => ({ ...prev, [orderId]: Date.now() + 15000 }));
 
-      toast.success(confirmado ? "Pedido marcado como enviado!" : "Pedido marcado como pendente!");
+      if (confirmado && data.stockWaived) {
+        toast.warning("Pedido marcado como enviado. O estoque Motoboy não foi baixado.");
+      } else {
+        toast.success(confirmado ? "Pedido marcado como enviado!" : "Pedido marcado como pendente!");
+      }
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : "Erro ao atualizar status de envio!";
       toast.error(message);
