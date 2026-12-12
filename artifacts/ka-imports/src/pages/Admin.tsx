@@ -16105,7 +16105,7 @@ function OrdersPanel({
       setEnviadoLockUntil((prev) => ({ ...prev, [orderId]: Date.now() + 15000 }));
 
       if (confirmado && data.stockWaived) {
-        toast.warning("Pedido marcado como enviado. O estoque Motoboy não foi baixado porque não havia saldo.");
+        toast.warning("Pedido marcado como enviado. O estoque Motoboy não foi baixado.");
       } else {
         toast.success(confirmado ? "Pedido marcado como enviado!" : "Pedido marcado como pendente!");
       }

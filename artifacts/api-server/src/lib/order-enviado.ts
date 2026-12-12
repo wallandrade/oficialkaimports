@@ -95,18 +95,19 @@ function wrapYuryInventoryError(error: unknown): never {
   throw error;
 }
 
-const MOTOBOY_ENVIADO_STOCK_WAIVER_CODES = new Set([
-  "INSUFFICIENT_STOCK",
-  "INVENTORY_PRODUCT_MAPPING_ERROR",
-]);
-
-/** Motoboy marca enviado mesmo sem saldo. A baixa só acontece se a Yury aceitar. */
-export function isMotoboyEnviadoStockWaiver(pool: string, code: string): boolean {
-  return pool === "motoboy" && MOTOBOY_ENVIADO_STOCK_WAIVER_CODES.has(code);
+/** Motoboy marca enviado mesmo se a baixa falhar. O desconto só fica se a Yury aceitar. */
+export function isMotoboyEnviadoStockWaiver(pool: string, _code?: string): boolean {
+  return pool === "motoboy";
 }
 
-function waivedMotoboyStock(pool: KaInventoryExitPool, error: unknown): error is OrderEnviadoError {
-  return error instanceof OrderEnviadoError && isMotoboyEnviadoStockWaiver(pool, error.code);
+function waivedMotoboyStock(pool: KaInventoryExitPool, _error: unknown): boolean {
+  return isMotoboyEnviadoStockWaiver(pool);
+}
+
+function enviadoDebitFailureCode(error: unknown): string {
+  if (error instanceof OrderEnviadoError) return error.code;
+  if (error instanceof Error && error.message) return error.message.slice(0, 180);
+  return "unknown";
 }
 
 async function persistInventoryExitState(
@@ -489,7 +490,7 @@ export async function ensureOrderMarkedEnviado(
         console.info("[ORDER_ENVIADO] motoboy marcado sem baixa", {
           orderId,
           packageId: pkg.id,
-          code: error.code,
+          code: enviadoDebitFailureCode(error),
         });
       }
       await db.update(orderShipmentsTable)
@@ -515,7 +516,7 @@ export async function ensureOrderMarkedEnviado(
       console.info("[ORDER_ENVIADO] motoboy marcado sem baixa", {
         orderId,
         pool,
-        code: error.code,
+        code: enviadoDebitFailureCode(error),
       });
     }
   }
