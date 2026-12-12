@@ -1,12 +1,13 @@
 # Padrões de código — KA Imports
 
-> **Última atualização:** 2026-11-18
+> **Última atualização:** 2026-12-12
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-12 | Anti-padrão: travar **Marcar como Enviado** do depósito Motoboy por falta de saldo | O clique grava `enviado`. Sem saldo, não grava baixa. O toast avisa | **Dar baixa agora**. Fóz, Minas e Santa Catarina no mesmo botão |
 | 2026-11-18 | Anti-padrão: no pedido dividido esconder Motoboy, Minas ou Santa Catarina porque não há pacote naquele depósito | Os três aparecem no card. Sem pacote, a pílula lê os produtos do pedido naquele depósito | **Marcar como Enviado** não cobra saldo de depósito sem pacote. Foz só com pacote da loja |
 | 2026-11-18 | Anti-padrão: pílula de estoque do pedido dividido ler o pedido inteiro em Foz | Cada pacote usa o próprio `inventoryPool` e os próprios itens | Pedido sem divisão segue `inventoryExitPool` ou o frete |
 | 2026-11-18 | Anti-padrão: `baixou_estoque` chamar de novo o exit da Yury, ou gravar `saiu_sem_abater` em `inventory_exited_pools` | O retorno da lista marca a baixa local ou `label_stock_waived_at`. As duas não se substituem | A baixa do card continua no `POST /api/integrations/inventory/exit` |
@@ -278,6 +279,7 @@ Código > memória > suposições.
 - Cadastrar bairro/faixa Motoboy neste repo como fonte da verdade quando `YURY_MOTOBOY_SYNC_TOKEN` está setado (espelho Yury; CRUD local 409).
 - Somar Motoboy + Minas + Santa Catarina, gravar esses saldos em `inventory_balances`, aplicar `quantityDelta` do webhook Yury, puxar estoque deles em `/api/admin/inventory/...`, ou mandar o uuid/`orderNumber` do KA no campo `orderId` da Yury (usar `POST /api/integrations/inventory/exit` com `referenceId` = `orders.id`; `orderId` só se for pedido da Yury). Não decrementar `yury_inventory_balances` no POST — webhook `balances` ou snapshot. Não debitar Fóz quando o pool do pedido é Motoboy, Minas ou Santa Catarina. Não zerar `qty_santa_catarina` se o snapshot ou o webhook não mandarem a chave. No retorno `baixou_estoque` da lista de etiquetas, não chamar esse exit de novo. Não gravar `saiu_sem_abater` em `inventory_exited_pools` nem em `inventory_reserved` — a marca é `label_stock_waived_at`.
 - Cadastrar senha de baixa Motoboy/Minas neste repo ou voltar o campo "Senha da baixa Yury" no card. A baixa de Motoboy/Minas segue sem senha. Fóz continua local.
+- Travar **Marcar como Enviado** porque o depósito Motoboy está sem saldo ou o produto não está mapeado na Yury. O clique grava `enviado` e só baixa se a Yury aceitar. Sem saldo, não gravar `inventory_exited_pools` nem `inventory_reserved`. **Dar baixa agora** e os depósitos Fóz, Minas e Santa Catarina nesse botão continuam exigindo saldo.
 - No pedido dividido, pintar uma pílula de estoque do pedido inteiro em Foz. Cada pacote usa o próprio `inventoryPool` e os próprios itens. Não esconder Motoboy, Minas ou Santa Catarina quando nenhum pacote usa esse depósito: a pílula lê os produtos do pedido. **Marcar como Enviado** não exige saldo nesse depósito.
 - No `OrdersPanel` do `Admin.tsx`, repor estado de senha da baixa Yury (`yuryExitStatus`, campo e aviso de 10 minutos). O card não pede essa senha.
 - **Marcar Reenvio Enviado** debitar `inventory_balances` (Fóz) quando o pedido já tem baixa Motoboy/Minas no card. Se `inventory_exited_pools` já tem pool, só marca o status. Sem baixa ainda: Motoboy/Minas vai na Yury; Fóz só se o pool for loja.

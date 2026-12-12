@@ -95,6 +95,20 @@ function wrapYuryInventoryError(error: unknown): never {
   throw error;
 }
 
+const MOTOBOY_ENVIADO_STOCK_WAIVER_CODES = new Set([
+  "INSUFFICIENT_STOCK",
+  "INVENTORY_PRODUCT_MAPPING_ERROR",
+]);
+
+/** Motoboy marca enviado mesmo sem saldo. A baixa só acontece se a Yury aceitar. */
+export function isMotoboyEnviadoStockWaiver(pool: string, code: string): boolean {
+  return pool === "motoboy" && MOTOBOY_ENVIADO_STOCK_WAIVER_CODES.has(code);
+}
+
+function waivedMotoboyStock(pool: KaInventoryExitPool, error: unknown): error is OrderEnviadoError {
+  return error instanceof OrderEnviadoError && isMotoboyEnviadoStockWaiver(pool, error.code);
+}
+
 async function persistInventoryExitState(
   orderId: string,
   tenantId: string,
@@ -424,7 +438,7 @@ export async function ensureOrderMarkedEnviado(
   orderId: string,
   tenantId: string,
   password?: string,
-): Promise<{ enviado: boolean; already: boolean }> {
+): Promise<{ enviado: boolean; already: boolean; stockWaived: boolean }> {
   const rows = await db
     .select({
       id: ordersTable.id,
@@ -445,7 +459,7 @@ export async function ensureOrderMarkedEnviado(
   if (!order) throw new OrderEnviadoError("NOT_FOUND", "Pedido não encontrado.");
   if (order.enviado) {
     await clearOrderManualPriority(orderId);
-    return { enviado: true, already: true };
+    return { enviado: true, already: true, stockWaived: false };
   }
 
   const orderItems = parseOrderItemsForInventory(order.products);
@@ -453,29 +467,57 @@ export async function ensureOrderMarkedEnviado(
     .select()
     .from(orderShipmentsTable)
     .where(eq(orderShipmentsTable.orderId, orderId));
+  let stockWaived = false;
   if (shipmentRows.length >= 2) {
     for (const pkg of shipmentRows) {
       const pool = parseKaInventoryExitPool(pkg.inventoryPool) || "loja";
-      await debitPackageInventory({
-        orderId,
-        tenantId,
-        packageId: pkg.id,
-        pool,
-        items: parseOrderShipmentItems(pkg.items),
-        clientName: order.clientName || null,
-        password,
-      });
+      let packageWaived = false;
+      try {
+        await debitPackageInventory({
+          orderId,
+          tenantId,
+          packageId: pkg.id,
+          pool,
+          items: parseOrderShipmentItems(pkg.items),
+          clientName: order.clientName || null,
+          password,
+        });
+      } catch (error) {
+        if (!waivedMotoboyStock(pool, error)) throw error;
+        packageWaived = true;
+        stockWaived = true;
+        console.info("[ORDER_ENVIADO] motoboy marcado sem baixa", {
+          orderId,
+          packageId: pkg.id,
+          code: error.code,
+        });
+      }
       await db.update(orderShipmentsTable)
-        .set({ enviado: true, inventoryReserved: true, updatedAt: new Date() })
+        .set({
+          enviado: true,
+          ...(packageWaived ? {} : { inventoryReserved: true }),
+          updatedAt: new Date(),
+        })
         .where(eq(orderShipmentsTable.id, pkg.id));
     }
   } else if (orderItems.length > 0) {
-    await debitOrderInventoryPool({
-      orderId,
-      tenantId,
-      pool: defaultKaInventoryExitPool(order),
-      password,
-    });
+    const pool = defaultKaInventoryExitPool(order);
+    try {
+      await debitOrderInventoryPool({
+        orderId,
+        tenantId,
+        pool,
+        password,
+      });
+    } catch (error) {
+      if (!waivedMotoboyStock(pool, error)) throw error;
+      stockWaived = true;
+      console.info("[ORDER_ENVIADO] motoboy marcado sem baixa", {
+        orderId,
+        pool,
+        code: error.code,
+      });
+    }
   }
 
   await db.update(ordersTable)
@@ -489,7 +531,7 @@ export async function ensureOrderMarkedEnviado(
   ));
   await completeOrderLogistics(orderId, tenantId);
   broadcastNotification({ type: "order_enviado_updated", data: { id: orderId, enviado: true, tenantId } });
-  return { enviado: true, already: false };
+  return { enviado: true, already: false, stockWaived };
 }
 
 export { parseOrderItemsForInventory };
