@@ -13,6 +13,7 @@ import {
 } from "../gateway";
 import { getCustomerSession } from "../middlewares/customer-auth";
 import { applyAffiliateCreditToOrder, ensureOrderCommission, normalizeAffiliateCode, registerAffiliateLead, resolveAffiliateByCode } from "../lib/affiliates";
+import { syncSellerWeeklyCommission } from "../lib/seller-weekly-commission-sync";
 import { sendOutboundWebhook } from "../lib/outbound-webhook";
 import { scheduleOrderPaidWhatsapp } from "../lib/whatsapp-n8n";
 import { lookupIpGeo } from "../lib/ip-geo";
@@ -688,6 +689,7 @@ router.post("/checkout/pix", async (req, res) => {
 
     const payableAmount = Math.max(0, amount - storeCreditUsed - affiliateCreditUsed);
     if (payableAmount <= 0) {
+      await syncSellerWeeklyCommission(orderId);
       await ensureOrderCommission(orderId);
       await allocateOrderLogistics(orderId);
       await enqueueFilialOrderPurchaseRequest(orderId);

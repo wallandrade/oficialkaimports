@@ -1,12 +1,13 @@
 # Padrões de código — KA Imports
 
-> **Última atualização:** 2026-12-01
+> **Última atualização:** 2026-12-12
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-12 | Anti-padrão: meta semanal como taxa fixa, ou ligar em `tenant_fh-imports` | A faixa só vale com `commission_mode = weekly_tier`. O número da barra e do lote saem de `quoteWeeklyCommission`. Semana aberta não fecha | Vendedor `flat` e a loja FH |
 | 2026-12-01 | Anti-padrão: rota `/:seller/...` sem gravar o slug no render | Ofertas e categoria usam `rememberSellerFromLink` antes de qualquer `return`. Slug vazio não apaga | Home, prazo e o rodízio |
 | 2026-11-29 | Anti-padrão: puxar o Facebook da Yury e da Meta no mesmo boot, ou logar o token | Com `META_ADS_*` válido o job antigo não sobe. Rede, 401 e JSON inválido não zeram a janela. O log leva a conta mascarada | O pull da Yury continua só sem essas envs. Lançamento manual não entra no id automático |
 | 2026-11-28 | Anti-padrão: widget global irmão do `SitePasswordGate` | Prova social e relâmpago ficam dentro do gate e só montam com `shouldMountStorefrontWidgets`. O draw não roda na tela de senha | Checkout, admin, KYC, pagamento e corrigir entrega continuam isentos |

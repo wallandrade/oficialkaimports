@@ -66,6 +66,8 @@ export const ordersTable = mysqlTable("orders", {
   paidAmount: decimal("paid_amount", { precision: 10, scale: 2 }),
   sellerCommissionBatchId: varchar("seller_commission_batch_id", { length: 255 }),
   sellerCommissionPaidAt: timestamp("seller_commission_paid_at"),
+  /** Primeira vez que o pedido ficou paid/completed. Não é o repasse ao vendedor. */
+  paidAt: timestamp("paid_at"),
   pixCode: mediumtext("pix_code"),
   pixBase64: mediumtext("pix_base64"),
   enviado: boolean("enviado").notNull().default(false),

@@ -3,6 +3,16 @@ import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { db, ordersTable, sellerCommissionPaymentsTable, sellersTable } from "@workspace/db";
 import { getAdminScope, requireAdminAuth } from "./admin-auth";
 import { isReshipmentChildOrder } from "../lib/product-sold-qty";
+import {
+  commissionAmountFromRate,
+  formatWeekLabel,
+  nextWeeklyTier,
+  quoteWeeklyCommission,
+  weekBoundsForInstant,
+  weeklyProgressPercent,
+  weeklyTierMarkers,
+} from "../lib/seller-weekly-goal";
+import { createWeeklyTierCommissionBatch, readSellerCommissionSettings, weeklyTierSummary } from "../lib/seller-weekly-commission-sync";
 
 const router: IRouter = Router();
 const DEFAULT_TENANT_ID = "tenant_loja1";
@@ -92,9 +102,8 @@ function calcCommission(order: CommissionOrderRow, sellerRateMap: Map<string, nu
     rate = sellerRateMap.get(normalizedSeller) ?? 0;
   }
 
-  if (!Number.isFinite(total) || !Number.isFinite(rate) || total <= 0 || rate <= 0) return 0;
   if (!normalizedSeller) return 0;
-  return Math.round(total * (rate / 100) * 100) / 100;
+  return commissionAmountFromRate(total, rate);
 }
 
 async function getSellerRateMap(sellerCodes: string[]): Promise<Map<string, number>> {
@@ -162,11 +171,16 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
     }
 
     const activeSellerCode = scope.hasGlobalAccess ? effectiveSellerCode : scopedSellerCode;
+    const sellerSettings = activeSellerCode
+      ? await readSellerCommissionSettings(tenantId, activeSellerCode)
+      : null;
+    const weeklyMode = sellerSettings?.commissionMode === "weekly_tier";
+    const dateColumn = weeklyMode ? ordersTable.paidAt : ordersTable.createdAt;
     const dateConditions = [];
     const startDate = normalizeDate(dateFrom, "start");
     const endDate = normalizeDate(dateTo, "end");
-    if (startDate) dateConditions.push(gte(ordersTable.createdAt, startDate));
-    if (endDate) dateConditions.push(lte(ordersTable.createdAt, endDate));
+    if (startDate) dateConditions.push(gte(dateColumn, startDate));
+    if (endDate) dateConditions.push(lte(dateColumn, endDate));
 
     const pendingConditions = [
       buildOrdersTenantWhere(tenantId),
@@ -236,23 +250,69 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
       .filter((row) => row.commissionAmount > 0)
       .filter((row) => !paidOrderIds.has(row.id));
 
-    const batches = scopedBatchRows.map((batch) => ({
-      id: batch.id,
-      sellerCode: batch.sellerCode,
-      orderIds: parseOrderIds(batch.orderIds),
-      periodStart: batch.periodStartDate || toIso(batch.periodStart),
-      periodEnd: batch.periodEndDate || toIso(batch.periodEnd),
-      totalAmount: Number(batch.totalAmount || 0),
-      orderCount: Number(batch.orderCount || 0),
-      status: batch.status,
-      paymentMethod: batch.paymentMethod || null,
-      paidAt: toIso(batch.paidAt),
-      notes: batch.notes || null,
-      createdAt: toIso(batch.createdAt) || new Date().toISOString(),
-      updatedAt: toIso(batch.updatedAt) || new Date().toISOString(),
-    }));
+    const batchOrderIds = Array.from(new Set(scopedBatchRows.flatMap((batch) => parseOrderIds(batch.orderIds))));
+    const batchOrderRows = batchOrderIds.length > 0
+      ? await db
+        .select({
+          id: ordersTable.id,
+          clientName: ordersTable.clientName,
+          total: ordersTable.total,
+          sellerCommissionRateSnapshot: ordersTable.sellerCommissionRateSnapshot,
+          sellerCode: ordersTable.sellerCode,
+        })
+        .from(ordersTable)
+        .where(and(buildOrdersTenantWhere(tenantId), inArray(ordersTable.id, batchOrderIds)))
+      : [];
+    const batchOrderMap = new Map(batchOrderRows.map((row) => [row.id, row]));
 
-    res.json({ pendingOrders, batches });
+    const batches = scopedBatchRows.map((batch) => {
+      const orderIds = parseOrderIds(batch.orderIds);
+      const orders = orderIds.map((id) => {
+        const row = batchOrderMap.get(id);
+        const total = Number(row?.total || 0);
+        const rate = Number(row?.sellerCommissionRateSnapshot || 0);
+        return {
+          id,
+          clientName: row?.clientName || "Pedido",
+          total,
+          sellerCommissionRateSnapshot: rate,
+          commissionAmount: commissionAmountFromRate(total, rate),
+        };
+      });
+      return {
+        id: batch.id,
+        sellerCode: batch.sellerCode,
+        orderIds,
+        orders,
+        periodStart: batch.periodStartDate || toIso(batch.periodStart),
+        periodEnd: batch.periodEndDate || toIso(batch.periodEnd),
+        periodStartDate: batch.periodStartDate || null,
+        periodEndDate: batch.periodEndDate || null,
+        totalAmount: Number(batch.totalAmount || 0),
+        appliedRate: batch.appliedRate != null ? Number(batch.appliedRate) : null,
+        orderCount: Number(batch.orderCount || 0),
+        status: batch.status,
+        paymentMethod: batch.paymentMethod || null,
+        paidAt: toIso(batch.paidAt),
+        notes: batch.notes || null,
+        createdAt: toIso(batch.createdAt) || new Date().toISOString(),
+        updatedAt: toIso(batch.updatedAt) || new Date().toISOString(),
+      };
+    });
+
+    const weekSummary = weeklyTierSummary();
+    res.json({
+      pendingOrders,
+      batches,
+      weeklyTier: weeklyMode && sellerSettings
+        ? {
+            enabled: true,
+            sellerCode: sellerSettings.slug,
+            tiers: sellerSettings.tiers,
+            ...weekSummary,
+          }
+        : { enabled: false, sellerCode: activeSellerCode || null },
+    });
   } catch (err) {
     console.error("[SellerCommissionPayments] list error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao listar comissões." });
@@ -295,6 +355,22 @@ router.post("/admin/seller-commission-payments", requireAdminAuth, async (req, r
     if (endDate) dateConditions.push(lte(ordersTable.createdAt, endDate));
 
     const orderIdList = Array.isArray(orderIds) ? Array.from(new Set(orderIds.map((value) => String(value || "").trim()).filter(Boolean))) : [];
+    const sellerSettings = await readSellerCommissionSettings(tenantId, targetSellerCode);
+    if (sellerSettings?.commissionMode === "weekly_tier") {
+      const created = await createWeeklyTierCommissionBatch({
+        tenantId,
+        sellerCode: targetSellerCode,
+        dateFrom,
+        dateTo,
+        orderIds: orderIdList,
+      });
+      if (!created.ok) {
+        res.status(created.status).json({ error: created.error, message: created.message });
+        return;
+      }
+      res.status(201).json({ ok: true, batch: created.batch });
+      return;
+    }
 
     const conditions = [
       buildOrdersTenantWhere(tenantId),
@@ -460,6 +536,98 @@ router.patch("/admin/seller-commission-payments/:id/pay", requireAdminAuth, asyn
   } catch (err) {
     console.error("[SellerCommissionPayments] pay error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao marcar lote como pago." });
+  }
+});
+
+router.get("/admin/seller-weekly-goal", requireAdminAuth, async (req, res) => {
+  try {
+    const scope = getAdminScope(req);
+    if (!scope) {
+      res.status(401).json({ error: "UNAUTHORIZED", message: "Sessão inválida." });
+      return;
+    }
+
+    const tenantId = scope.tenantId || DEFAULT_TENANT_ID;
+    const requested = normalizeSellerCode(String(req.query.sellerCode || ""));
+    const scopedSellerCode = normalizeSellerCode(scope.sellerCode);
+    if (!scope.hasGlobalAccess && requested && requested !== scopedSellerCode) {
+      res.status(403).json({ error: "FORBIDDEN", message: "Sem permissão para outro vendedor." });
+      return;
+    }
+    const sellerCode = scope.hasGlobalAccess ? requested : scopedSellerCode;
+    if (!sellerCode) {
+      res.json({ enabled: false });
+      return;
+    }
+
+    const seller = await readSellerCommissionSettings(tenantId, sellerCode);
+    if (!seller || seller.commissionMode !== "weekly_tier") {
+      res.json({ enabled: false, sellerCode });
+      return;
+    }
+
+    const now = new Date();
+    const week = weekBoundsForInstant(now);
+    const rows = await db
+      .select({
+        id: ordersTable.id,
+        sellerCode: ordersTable.sellerCode,
+        total: ordersTable.total,
+        status: ordersTable.status,
+        observation: ordersTable.observation,
+        parentOrderId: ordersTable.parentOrderId,
+        sellerCommissionRateSnapshot: ordersTable.sellerCommissionRateSnapshot,
+        sellerCommissionBatchId: ordersTable.sellerCommissionBatchId,
+        sellerCommissionPaidAt: ordersTable.sellerCommissionPaidAt,
+      })
+      .from(ordersTable)
+      .where(and(
+        buildOrdersTenantWhere(tenantId),
+        eq(ordersTable.sellerCode, sellerCode),
+        gte(ordersTable.paidAt, week.start),
+        lte(ordersTable.paidAt, week.end),
+      ));
+
+    const batchIds = Array.from(new Set(rows.map((row) => String(row.sellerCommissionBatchId || "")).filter(Boolean)));
+    const paidBatches = batchIds.length > 0
+      ? await db
+        .select({ id: sellerCommissionPaymentsTable.id, status: sellerCommissionPaymentsTable.status })
+        .from(sellerCommissionPaymentsTable)
+        .where(and(buildCommissionPaymentsTenantWhere(tenantId), inArray(sellerCommissionPaymentsTable.id, batchIds)))
+      : [];
+    const paidBatchIds = new Set(paidBatches.filter((batch) => batch.status === "paid").map((batch) => batch.id));
+    const quote = quoteWeeklyCommission(rows.map((row) => ({
+      id: row.id,
+      total: Number(row.total || 0),
+      status: row.status,
+      sellerCode: row.sellerCode,
+      observation: row.observation,
+      parentOrderId: row.parentOrderId,
+      locked: Boolean(row.sellerCommissionPaidAt) || paidBatchIds.has(String(row.sellerCommissionBatchId || "")),
+      lockedRate: Number(row.sellerCommissionRateSnapshot || 0),
+    })), seller.tiers);
+    const nextTier = nextWeeklyTier(quote.paidTotal, seller.tiers);
+
+    res.json({
+      enabled: true,
+      sellerCode,
+      weekStart: week.startKey,
+      weekEnd: week.endKey,
+      weekLabel: formatWeekLabel(week),
+      paidTotal: quote.paidTotal,
+      orderCount: quote.lines.length,
+      rate: quote.rate,
+      estimatedCommission: quote.estimatedCommission,
+      progressPercent: weeklyProgressPercent(quote.paidTotal, seller.tiers),
+      maxTierReached: nextTier == null,
+      nextTier,
+      markers: weeklyTierMarkers(seller.tiers),
+      tiers: seller.tiers,
+      ...weeklyTierSummary(now),
+    });
+  } catch (err) {
+    console.error("[SellerWeeklyGoal] read error:", err);
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao carregar a meta da semana." });
   }
 });
 

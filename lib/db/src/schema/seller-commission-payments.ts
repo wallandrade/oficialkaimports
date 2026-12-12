@@ -10,6 +10,8 @@ export const sellerCommissionPaymentsTable = mysqlTable("seller_commission_payme
   periodStart: timestamp("period_start"),
   periodEnd: timestamp("period_end"),
   totalAmount: decimal("total_amount", { precision: 10, scale: 2 }).notNull(),
+  /** Taxa travada no fechamento semanal. Lote antigo de taxa fixa fica nulo. */
+  appliedRate: decimal("applied_rate", { precision: 5, scale: 2 }),
   orderCount: int("order_count").notNull(),
   status: varchar("status", { length: 32 }).notNull().default("open"),
   paymentMethod: varchar("payment_method", { length: 64 }),

@@ -3,6 +3,12 @@ import { db, sellersTable } from "@workspace/db";
 import { and, eq, isNull, or } from "drizzle-orm";
 import { getAdminScope, requireAdminAuth } from "./admin-auth";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
+import {
+  DEFAULT_WEEKLY_GOAL_TIERS,
+  parseWeeklyGoalTiers,
+  weeklyTierAllowedForTenant,
+  type WeeklyGoalTier,
+} from "../lib/seller-weekly-goal";
 
 const router: IRouter = Router();
 
@@ -53,21 +59,57 @@ class SellerSlugConflict extends Error {
   }
 }
 
+function sellerPayload(row: {
+  slug: string;
+  whatsapp: string;
+  hasCommission: boolean;
+  commissionRate: string | number | null;
+  commissionMode?: string | null;
+  weeklyGoalTiers?: unknown;
+}, tenantId: string) {
+  const storedMode = String(row.commissionMode || "flat") === "weekly_tier" ? "weekly_tier" : "flat";
+  const commissionMode = weeklyTierAllowedForTenant(tenantId) ? storedMode : "flat";
+  return {
+    slug: row.slug,
+    whatsapp: row.whatsapp,
+    hasCommission: row.hasCommission,
+    commissionRate: Number(row.commissionRate ?? 0),
+    commissionMode,
+    weeklyGoalTiers: commissionMode === "weekly_tier" ? parseWeeklyGoalTiers(row.weeklyGoalTiers) : null,
+  };
+}
+
 async function saveSellerInOwnStore(input: {
   tenantId: string;
   slug: string;
   whatsapp: string;
   hasCommission: boolean;
   commissionRate: string;
+  commissionMode?: "flat" | "weekly_tier";
+  weeklyGoalTiers?: WeeklyGoalTier[] | null;
 }) {
   const writeOwnRow = async (executor: Pick<typeof db, "update">) => {
+    const patch: {
+      whatsapp: string;
+      hasCommission: boolean;
+      commissionRate: string;
+      updatedAt: Date;
+      commissionMode?: string;
+      weeklyGoalTiers?: WeeklyGoalTier[] | null;
+    } = {
+      whatsapp: input.whatsapp,
+      hasCommission: input.hasCommission,
+      commissionRate: input.commissionRate,
+      updatedAt: new Date(),
+    };
+    if (input.commissionMode) {
+      patch.commissionMode = input.commissionMode;
+      patch.weeklyGoalTiers = input.commissionMode === "weekly_tier"
+        ? (input.weeklyGoalTiers || DEFAULT_WEEKLY_GOAL_TIERS.map((tier) => ({ ...tier })))
+        : input.weeklyGoalTiers ?? null;
+    }
     await executor.update(sellersTable)
-      .set({
-        whatsapp: input.whatsapp,
-        hasCommission: input.hasCommission,
-        commissionRate: input.commissionRate,
-        updatedAt: new Date(),
-      })
+      .set(patch)
       .where(and(eq(sellersTable.slug, input.slug), sellerOwnedWhere(input.tenantId)));
   };
 
@@ -91,6 +133,10 @@ async function saveSellerInOwnStore(input: {
         whatsapp: input.whatsapp,
         hasCommission: input.hasCommission,
         commissionRate: input.commissionRate,
+        commissionMode: input.commissionMode || "flat",
+        weeklyGoalTiers: input.commissionMode === "weekly_tier"
+          ? (input.weeklyGoalTiers || DEFAULT_WEEKLY_GOAL_TIERS.map((tier) => ({ ...tier })))
+          : null,
         updatedAt: new Date(),
       });
     });
@@ -154,12 +200,11 @@ router.get("/admin/sellers", requireAdminAuth, async (req, res) => {
       whatsapp: sellersTable.whatsapp,
       hasCommission: sellersTable.hasCommission,
       commissionRate: sellersTable.commissionRate,
+      commissionMode: sellersTable.commissionMode,
+      weeklyGoalTiers: sellersTable.weeklyGoalTiers,
     }).from(sellersTable).where(eq(sellersTable.tenantId, tenantId));
     res.json({
-      sellers: rows.map((s) => ({
-        ...s,
-        commissionRate: Number(s.commissionRate ?? 0),
-      })),
+      sellers: rows.map((row) => sellerPayload(row, tenantId)),
     });
   } catch {
     res.status(500).json({ error: "INTERNAL_ERROR" });
@@ -175,11 +220,13 @@ router.post("/admin/sellers", requireAdminAuth, async (req, res) => {
       return;
     }
     const tenantId = scope?.tenantId || DEFAULT_TENANT_ID;
-    const { slug, whatsapp, hasCommission, commissionRate } = req.body as {
+    const { slug, whatsapp, hasCommission, commissionRate, commissionMode, weeklyGoalTiers } = req.body as {
       slug?: string;
       whatsapp?: string;
       hasCommission?: boolean;
       commissionRate?: number;
+      commissionMode?: string;
+      weeklyGoalTiers?: unknown;
     };
     if (!slug?.trim()) { res.status(400).json({ error: "MISSING_SLUG" }); return; }
     const clean = slug.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
@@ -187,12 +234,29 @@ router.post("/admin/sellers", requireAdminAuth, async (req, res) => {
     const wNum = (whatsapp || "").replace(/\D/g, "");
     const hasCommissionValue = hasCommission !== false;
     const normalizedRate = hasCommissionValue ? Math.max(0, Number(commissionRate ?? 5)) : 0;
+    const requestedMode = commissionMode === undefined
+      ? undefined
+      : (String(commissionMode) === "weekly_tier" ? "weekly_tier" : "flat");
+    if (requestedMode === "weekly_tier" && !weeklyTierAllowedForTenant(tenantId)) {
+      res.status(400).json({
+        error: "WEEKLY_TIER_DISABLED",
+        message: "A meta semanal não está disponível nesta loja.",
+      });
+      return;
+    }
+    const parsedTiers = weeklyGoalTiers === undefined ? undefined : parseWeeklyGoalTiers(weeklyGoalTiers);
+    if (requestedMode === "weekly_tier" && weeklyGoalTiers !== undefined && !parsedTiers) {
+      res.status(400).json({ error: "INVALID_TIERS", message: "Faixas da meta semanal inválidas." });
+      return;
+    }
     const saved = await saveSellerInOwnStore({
       tenantId,
       slug: clean,
       whatsapp: wNum,
       hasCommission: hasCommissionValue,
       commissionRate: String(normalizedRate),
+      commissionMode: requestedMode,
+      weeklyGoalTiers: parsedTiers,
     });
     if (!saved) {
       res.status(409).json({
@@ -201,14 +265,26 @@ router.post("/admin/sellers", requireAdminAuth, async (req, res) => {
       });
       return;
     }
+    const [stored] = await db.select({
+      slug: sellersTable.slug,
+      whatsapp: sellersTable.whatsapp,
+      hasCommission: sellersTable.hasCommission,
+      commissionRate: sellersTable.commissionRate,
+      commissionMode: sellersTable.commissionMode,
+      weeklyGoalTiers: sellersTable.weeklyGoalTiers,
+    }).from(sellersTable).where(and(eq(sellersTable.slug, clean), sellerOwnedWhere(tenantId))).limit(1);
     res.json({
       ok: true,
-      seller: {
-        slug: clean,
-        whatsapp: wNum,
-        hasCommission: hasCommissionValue,
-        commissionRate: normalizedRate,
-      },
+      seller: stored
+        ? sellerPayload(stored, tenantId)
+        : {
+            slug: clean,
+            whatsapp: wNum,
+            hasCommission: hasCommissionValue,
+            commissionRate: normalizedRate,
+            commissionMode: requestedMode || "flat",
+            weeklyGoalTiers: requestedMode === "weekly_tier" ? (parsedTiers || DEFAULT_WEEKLY_GOAL_TIERS) : null,
+          },
     });
   } catch (err) {
     console.error("[Sellers] POST error:", err);

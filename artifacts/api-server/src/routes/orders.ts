@@ -28,6 +28,7 @@ import { lookupIpGeo } from "../lib/ip-geo";
 import { getR2MissingConfig, isR2Configured, uploadOrderTrackingLabelToR2 } from "../lib/r2";
 import { sendOutboundWebhook } from "../lib/outbound-webhook";
 import { scheduleOrderPaidWhatsapp, notifyOrderTrackingWhatsapp } from "../lib/whatsapp-n8n";
+import { syncSellerWeeklyCommission } from "../lib/seller-weekly-commission-sync";
 import { parseFreeShippingMinSubtotalSetting, pickFreeShippingMinSubtotal, resolveShippingCostWithFreeThreshold } from "../lib/free-shipping";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
 import { orderCatalogTenantId } from "../lib/tenant-store-scope";
@@ -1688,6 +1689,7 @@ router.post("/orders", async (req, res) => {
       });
     }
     if (payableAmount <= 0 && affiliateCreditUsed > 0) {
+      await syncSellerWeeklyCommission(id);
       await ensureOrderCommission(id);
       await allocateOrderLogistics(id);
       await enqueueFilialOrderPurchaseRequest(id);
@@ -1707,6 +1709,9 @@ router.post("/orders", async (req, res) => {
       broadcastNotification({ type: "order_paid", data: { id, status: "paid", tenantId } });
     }
 
+    if (payableAmount <= 0 && !(affiliateCreditUsed > 0)) {
+      await syncSellerWeeklyCommission(id);
+    }
     if (payableAmount <= 0) scheduleOrderPaidWhatsapp(id);
 
     res.status(201).json({
@@ -2290,6 +2295,8 @@ router.patch("/admin/orders/:id/status", requireAdminAuth, async (req, res) => {
       await incrementCouponUse(couponCodeToIncrement, adminScope.tenantId);
     }
 
+    await syncSellerWeeklyCommission(id);
+
     if (isBeingPaid) {
       await ensureOrderCommission(id);
       await allocateOrderLogistics(id);
@@ -2861,6 +2868,7 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
     const updated = await db.select().from(ordersTable).where(buildAdminOrderWhere(id, adminScope)).limit(1);
     if (!updated[0]) { res.status(404).json({ error: "NOT_FOUND" }); return; }
 
+    await syncSellerWeeklyCommission(id);
     broadcastNotification({ type: "order_updated", data: { id, tenantId: adminScope.tenantId } });
     res.json({ ok: true, order: mapOrder(updated[0]), storeCreditApplied: settled.storeCreditApplied });
   } catch (err) {
@@ -3102,6 +3110,7 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
     }
 
     await db.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
+    await syncSellerWeeklyCommission(id);
 
     let credited = 0;
     if (chosenMode === "pass_difference" && walletCredit > 0 && current.userId) {

@@ -26,11 +26,19 @@ export function formatCurrency(value: number): string {
 
 export const DEFAULT_WHATSAPP = "5511917082244";
 
+export type SellerWeeklyGoalTier = {
+  min: number;
+  max: number | null;
+  rate: number;
+};
+
 export type SavedSellerItem = {
   slug: string;
   whatsapp: string;
   hasCommission?: boolean;
   commissionRate?: number;
+  commissionMode?: "flat" | "weekly_tier" | string;
+  weeklyGoalTiers?: SellerWeeklyGoalTier[] | null;
 };
 
 const _BASE = () => (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
