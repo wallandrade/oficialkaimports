@@ -1,12 +1,13 @@
 # Padrões de código — KA Imports
 
-> **Última atualização:** 2026-12-12
+> **Última atualização:** 2026-12-13
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-13 | Anti-padrão: default da Visão Geral da Beatriz via `ADMIN_SELLER_SCOPE_MAP` ou tirando `isPrimary` | O filtro inicial vem de `defaultSellerFilter` no verify e só vale no `statsSeller` da Visão Geral. O dropdown continua livre | Escopo de seller, filial e os outros admins globais |
 | 2026-12-12 | Anti-padrão: meta semanal como taxa fixa, ou ligar em `tenant_fh-imports` | A faixa só vale com `commission_mode = weekly_tier`. O número da barra e do lote saem de `quoteWeeklyCommission`. Semana aberta não fecha | Vendedor `flat` e a loja FH |
 | 2026-12-12 | Anti-padrão: travar **Marcar como Enviado** do depósito Motoboy quando a Yury recusa a baixa | O clique grava `enviado`. Sem desconto, não grava baixa. O toast avisa | **Dar baixa agora**. Fóz, Minas e Santa Catarina no mesmo botão |
 | 2026-12-01 | Anti-padrão: rota `/:seller/...` sem gravar o slug no render | Ofertas e categoria usam `rememberSellerFromLink` antes de qualquer `return`. Slug vazio não apaga | Home, prazo e o rodízio |
@@ -247,6 +248,7 @@ Código > memória > suposições.
 
 ## Anti-padrões (não reintroduzir)
 
+- Colocar `beatrizka_` no `ADMIN_SELLER_SCOPE_MAP`, ou tirar `isPrimary`, para a meta semanal aparecer ao abrir o admin. Ela continua com acesso global e `sellerCode` nulo. O default é só `defaultSellerFilter: "beatriz"` no `GET /api/admin/verify`, aplicado uma vez no filtro da Visão Geral (`statsSeller`). Não desabilitar "Todos os vendedores". Não usar esse default em outro login global, em seller-scoped nem em `tenant_fh-imports`. Não mudar o filtro da lista de Pedidos.
 - Abrir `/:seller/ofertas`, `/:seller/categoria/:nome` ou outra rota `/:seller` sem gravar o slug no render, antes do layout. Sem `sellerCode` na sessão a compra cai em `assignNextOrganicSeller`. A gravação é síncrona (`rememberSellerFromLink` ou `setSellerContext`), o último link vale, a Home não apaga e não há TTL. Não mover isso para o backend nem para o rodízio. O `useRef` fica com os outros hooks, antes de qualquer `return`.
 - Tirar `ignoreAnnotations: true` de `artifacts/api-server/build.ts`. O zod 4 declara `sideEffects` só em `./compile`. O `await import("@workspace/db")` faz o esbuild embrulhar o zod em `__esm` lazy e descartar o `init` dos importadores estáticos. O bundle sobe e morre com `TypeError: e is not a constructor`. O typecheck e os testes em tsx não pegam isso. A prova é `pnpm --filter @workspace/api-server smoke:boot` (sobe `dist/index.cjs` e chama `GET /api/healthz`).
 - Mandar o alerta de backup pelo n8n ou por `whatsapp_outbound_queue`. O cron usa `send-text` direto (`ZAPI_MAIN_*`, dry-run e fake-only). O watchdog usa `sendZapiMessage` com `live: true` para `BACKUP_ALERT_PHONES`. Os dois passam pelo claim de `backup_alert_last_date`: só envia quem muda a linha, no máximo 3 vezes se nenhum telefone receber. Não logar telefone, SQL, segredo, host nem usuário do banco. Não colocar `backup_last_status` nem `backup_alert_last_date` em `PUBLIC_KEYS` ou `ALLOWED_KEYS`. Não apagar objeto no espelho `media/` e não parar o espelho na primeira chave: só copia o que falta ou mudou de tamanho e segue até o fim. Não tratar `running` de hoje com menos de 3 h como falha.

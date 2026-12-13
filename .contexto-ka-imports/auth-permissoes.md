@@ -1,12 +1,13 @@
 # Auth e permissões — KA Imports
 
-> **Última atualização:** 2026-11-29
+> **Última atualização:** 2026-12-13
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-13 | Login `beatrizka_` abre a Visão Geral em `beatriz` | `GET /api/admin/verify` manda `defaultSellerFilter: "beatriz"` só com acesso global, `sellerCode` vazio e `tenant_loja1`. O filtro da Visão Geral nasce nesse slug e a meta semanal pede `sellerCode=beatriz` no primeiro carregamento. O dropdown continua com "Todos os vendedores" | Outros admins globais seguem em `all`. `isPrimary` e `sellerCode` da Beatriz não mudam. Seller-scoped e `tenant_fh-imports` não recebem esse default. A lista de Pedidos não muda de filtro |
 | 2026-11-29 | Gasto da Meta só o admin principal da loja 1 | `GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync` usam `requirePrimaryAdmin` e recusam outra loja. `PATCH` e `DELETE` de id `meta-ads-…` ou `yury-meta-ads:` respondem 409 antes de gravar | A lista e o cadastro manual de despesas continuam com `requireAdminAuth`. Seller-scoped e filial não disparam o pull |
 | 2026-11-28 | Widgets da vitrine respeitam a senha do site | `useStorefrontWidgetsAllowed` fica falso na tela “Acesso Restrito” e enquanto `site` ainda é desconhecido. Rota isenta e `ka_site_unlocked` continuam liberando na hora | Não é login de admin nem de cliente. `PaymentPasswordGate` segue separado |
 | 2026-11-28 | Sessão admin não entra mais pela query | `ADMIN_ALLOW_QUERY_TOKEN` padrão `false`. Bearer e cookie seguem. `CHECKOUT_TOKEN_SECRET` vazio impede o boot | Login, seller-scoped e o token de convidado |
@@ -63,6 +64,7 @@ Código > memória > tipagens.
 - Credenciais env bootstrap: `ADMIN_USERNAME` / `ADMIN_PASSWORD` (primary) e `*_2` (secundário).
 - `AdminScope`: `{ username, isPrimary, hasGlobalAccess, sellerCode, tenantId }`.
 - Primary → `hasGlobalAccess: true`, `sellerCode: null`.
+- `GET /api/admin/verify` devolve também `defaultSellerFilter`. Hoje só `beatrizka_` na loja 1, com acesso global e sem `sellerCode`, recebe `"beatriz"`. Os outros recebem `null`. Isso só escolhe o filtro inicial da Visão Geral. Não grava escopo e não tira "Todos os vendedores".
 - Seller map: env JSON `ADMIN_SELLER_SCOPE_MAP` `{"usuario":"seller-slug"}` continua só para conta antiga sem linha em `admin_seller_scopes`. O painel, na aba Usuários do superadmin, grava o vínculo (`linked` ou `cleared`). `cleared` não volta para o mapa. A sessão nova guarda `admin_user_id`; a cada pedido o servidor relê o vínculo. Admin de filial não cria esses logins.
 - Boot: `ensureRuntimeSchema` cria `admin_seller_scopes` se faltar e acrescenta `order_events.actor_admin_user_id` e `admin_sessions.admin_user_id` se faltarem. Não apaga linha. Rollback do código pode deixar essas colunas. Evento antigo fica legível, com id de autor vazio. Não há autoria retroativa.
 - Middleware: `requireAdminAuth`; subset: `requirePrimaryAdmin`.
