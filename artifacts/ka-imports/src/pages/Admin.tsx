@@ -10,6 +10,7 @@ import {
 } from "@/lib/ship-queue-columns";
 import { AdminFlashOffersPanel } from "@/components/admin/AdminFlashOffersPanel";
 import { SellerWeeklyGoalCard, type SellerWeeklyGoal } from "@/components/admin/SellerWeeklyGoalCard";
+import { initialOverviewSellerFilter, weeklyGoalQuery } from "@/lib/admin-overview-seller";
 import { WhatsappN8nSettings } from "@/components/admin/WhatsappN8nSettings";
 import { ShopeeRouteBadge, ShopeeRouteOrderControls, ShopeeRouteSettingsCard } from "@/components/admin/ShopeeRouteAdmin";
 import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
@@ -3720,12 +3721,13 @@ export default function Admin() {
 
   const fetchWeeklyGoal = useCallback(async () => {
     try {
-      const params = new URLSearchParams();
-      if (hasGlobalAccess && statsSeller !== "all") params.set("sellerCode", statsSeller);
-      if (hasGlobalAccess && statsSeller === "all") {
+      const query = weeklyGoalQuery({ hasGlobalAccess, statsSeller });
+      if (query.skip) {
         setWeeklyGoal(null);
         return;
       }
+      const params = new URLSearchParams();
+      if (query.sellerCode) params.set("sellerCode", query.sellerCode);
       const res = await fetch(`${BASE}/api/admin/seller-weekly-goal?${params.toString()}`, { headers: authHeaders(), cache: "no-store" });
       if (res.status === 401) { handleUnauthorized(); return; }
       if (!res.ok) { setWeeklyGoal(null); return; }
@@ -6158,15 +6160,30 @@ export default function Admin() {
           handleUnauthorized();
           return;
         }
-        const data = await res.json() as { ok: boolean; isPrimary: boolean; hasGlobalAccess?: boolean; username: string; tenantId?: string };
+        const data = await res.json() as {
+          ok: boolean;
+          isPrimary: boolean;
+          hasGlobalAccess?: boolean;
+          username: string;
+          sellerCode?: string | null;
+          tenantId?: string;
+          defaultSellerFilter?: string | null;
+        };
         console.log('[DEBUG] Dados recebidos do backend:', data);
         const storeWide = typeof data.hasGlobalAccess === "boolean"
           ? data.hasGlobalAccess
           : data.isPrimary || (data.tenantId || "tenant_loja1") !== "tenant_loja1";
+        const initialSeller = initialOverviewSellerFilter({
+          defaultSellerFilter: data.defaultSellerFilter,
+          hasGlobalAccess: storeWide,
+          tenantId: data.tenantId,
+          sellerCode: data.sellerCode,
+        });
         setIsPrimary(data.isPrimary);
         setHasGlobalAccess(storeWide);
         setCurrentUsername(data.username || "");
         setAdminTenantId(data.tenantId || "tenant_loja1");
+        if (initialSeller !== "all") setStatsSeller(initialSeller);
         localStorage.setItem("adminIsPrimary", String(data.isPrimary));
         localStorage.setItem("adminHasGlobalAccess", String(storeWide));
         localStorage.setItem("adminUsername", data.username || "");

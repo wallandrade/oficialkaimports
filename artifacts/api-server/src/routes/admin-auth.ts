@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { db, adminUserTenantsTable, adminUsersTable, adminSessionsTable, tenantsTable } from "@workspace/db";
 import { inArray, lt, eq } from "drizzle-orm";
 import { loadAdminAccessFacts, saveSellerScope, clearSellerScope, listSellerSlugsForTenant, assertSellerInTenant } from "../lib/admin-seller-scope";
+import { defaultSellerFilterForAdmin } from "../lib/admin-default-seller-filter";
 import { resolveSellerAccess } from "../lib/admin-seller-scope-core";
 import { pickPreferredAdminTenant } from "../lib/admin-tenant-pick";
 import { publicErrorMessage } from "../lib/safe-log";
@@ -665,6 +666,7 @@ router.get("/admin/verify", requireAdminAuth, async (req, res) => {
       tenantId: (req as any).adminSession?.tenantId ?? DEFAULT_TENANT_ID,
     });
     const session = (req as any).adminSession;
+    const scope = getAdminScope(req);
     res.json({
       ok: true,
       isPrimary: !!session?.isPrimary,
@@ -672,6 +674,12 @@ router.get("/admin/verify", requireAdminAuth, async (req, res) => {
       username: session?.username ?? "",
       sellerCode: session?.sellerCode ?? null,
       tenantId: session?.tenantId ?? DEFAULT_TENANT_ID,
+      defaultSellerFilter: defaultSellerFilterForAdmin({
+        username: scope?.username ?? session?.username,
+        tenantId: scope?.tenantId ?? session?.tenantId,
+        hasGlobalAccess: scope?.hasGlobalAccess ?? !!session?.hasGlobalAccess,
+        sellerCode: scope?.sellerCode ?? session?.sellerCode,
+      }),
     });
     console.log('[admin/verify] SUCESSO', { username: session?.username });
   } catch (err) {
