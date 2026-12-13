@@ -1,9 +1,9 @@
 import type { Request, Response } from "express";
 import { db, tenantsTable } from "@workspace/db";
 import { inArray } from "drizzle-orm";
+import { DEFAULT_TENANT_ID, STORE_NOT_CONFIGURED } from "./tenant-ids";
 
-export const DEFAULT_TENANT_ID = "tenant_loja1";
-export const STORE_NOT_CONFIGURED = "store_not_configured";
+export { DEFAULT_TENANT_ID, STORE_NOT_CONFIGURED };
 
 const DEFAULT_MAIN_STORE_DOMAINS = "ka-imports.com,www.ka-imports.com";
 

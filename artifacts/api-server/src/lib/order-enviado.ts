@@ -18,6 +18,9 @@ import {
   packageInventoryReferenceId,
   parseOrderShipmentItems,
 } from "./order-shipments-logic";
+import { isMotoboyEnviadoStockWaiver } from "./order-enviado-stock-waiver";
+
+export { isMotoboyEnviadoStockWaiver };
 
 function buildOrderTenantWhere(tenantId: string) {
   if (tenantId === DEFAULT_TENANT_ID) {
@@ -93,11 +96,6 @@ function wrapYuryInventoryError(error: unknown): never {
     });
   }
   throw error;
-}
-
-/** Motoboy marca enviado mesmo se a baixa falhar. O desconto só fica se a Yury aceitar. */
-export function isMotoboyEnviadoStockWaiver(pool: string, _code?: string): boolean {
-  return pool === "motoboy";
 }
 
 function waivedMotoboyStock(pool: KaInventoryExitPool, _error: unknown): boolean {
