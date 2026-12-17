@@ -88,6 +88,7 @@ import {
 } from "../lib/order-events";
 import { assignNextOrganicSeller } from "../lib/seller-round-robin";
 import { consumeFlashReservation, FlashOfferError, resolveCheckoutFlash, unitPriceWithFlash } from "../lib/flash-offers";
+import { loadActiveOrderBumpsForPricing, resolveBumpLinePrice } from "../lib/order-bump-pricing";
 import { flashUnitPriceFromOrder } from "../lib/order-edit-price";
 import { settleOrderEdit } from "../lib/order-edit-settlement";
 import {
@@ -1199,15 +1200,9 @@ function parseOrderItemsForInventory(raw: unknown): Array<{ productId: string | 
 }
 
 async function attachLegacyGuestOrdersToCustomer(userId: string, email: string, tenantId: string): Promise<void> {
-  const [user] = await db
-    .select({ document: customerUsersTable.document })
-    .from(customerUsersTable)
-    .where(eq(customerUsersTable.id, userId))
-    .limit(1);
   await attachGuestOrdersForCustomer({
     userId,
     email,
-    document: user?.document,
     tenantId,
   });
 }
@@ -1361,6 +1356,24 @@ router.post("/orders", async (req, res) => {
     }
     const flashHits = flashDecision.hits;
 
+    const invalidQuantity = productItems.some((item) => {
+      const quantity = Number(item?.quantity);
+      return !Number.isInteger(quantity) || quantity <= 0;
+    });
+    if (invalidQuantity) {
+      res.status(400).json({ error: "INVALID_INPUT", message: "Quantidade inválida no carrinho." });
+      return;
+    }
+
+    const hasBumpLines = productItems.some((item) => item?.isBump === true);
+    const activeOrderBumps = hasBumpLines ? await loadActiveOrderBumpsForPricing(tenantId) : [];
+    const cartRegularProductIds = new Set(
+      productItems
+        .filter((item) => item?.isBump !== true)
+        .map((item) => String(item?.id || "").trim())
+        .filter(Boolean),
+    );
+
     const unavailableProducts: string[] = [];
     const priceChanges: Array<{ id: string; name: string; sentPrice: number; currentPrice: number }> = [];
     const orderProducts = productItems
@@ -1377,7 +1390,31 @@ router.post("/orders", async (req, res) => {
 
         const sentUnitPrice = Number(item.price) || 0;
         const isBump = item.isBump === true;
-        const catalogUnitPrice = isBump ? sentUnitPrice : resolveUnitPriceForQuantity(current, quantity);
+        let catalogUnitPrice: number;
+        if (isBump) {
+          // Preço do bump sai da configuração no banco, nunca do navegador.
+          const bumpDecision = resolveBumpLinePrice({
+            bumps: activeOrderBumps,
+            offerProductId: productId,
+            offerCatalogPrice: Number(current.price || 0),
+            quantity,
+            sentUnitPrice,
+            cartProductIds: cartRegularProductIds,
+          });
+          if (bumpDecision.ok) {
+            catalogUnitPrice = bumpDecision.unitPrice;
+          } else {
+            catalogUnitPrice = bumpDecision.expectedUnitPrice ?? resolveUnitPriceForQuantity(current, quantity);
+            priceChanges.push({
+              id: productId,
+              name: current.name,
+              sentPrice: sentUnitPrice,
+              currentPrice: catalogUnitPrice,
+            });
+          }
+        } else {
+          catalogUnitPrice = resolveUnitPriceForQuantity(current, quantity);
+        }
         const serverUnitPrice = unitPriceWithFlash({
           catalogUnitPrice,
           flash: flashHits,

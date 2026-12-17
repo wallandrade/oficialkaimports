@@ -24,14 +24,13 @@ router.get("/me/wallet", requireCustomerAuth, async (req, res) => {
   }
   const tenantId = session.tenantId || DEFAULT_TENANT_ID;
   const [user] = await db
-    .select({ document: customerUsersTable.document, email: customerUsersTable.email })
+    .select({ email: customerUsersTable.email })
     .from(customerUsersTable)
     .where(eq(customerUsersTable.id, session.userId))
     .limit(1);
   await attachGuestOrdersForCustomer({
     userId: session.userId,
     email: session.email || user?.email || "",
-    document: user?.document,
     tenantId,
   });
   const available = await getWalletBalance(session.userId, tenantId);

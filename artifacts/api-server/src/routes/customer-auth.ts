@@ -90,49 +90,12 @@ router.post("/auth/register", async (req, res) => {
     const existing = pickTenantCustomer(existingRows, tenantId);
 
     if (existing && isUnsetCustomerPassword(existing.salt)) {
-      const salt = generateSalt();
-      const nextDocument = String(existing.document || "").replace(/\D/g, "") || parsedDocument.document;
-      await db
-        .update(customerUsersTable)
-        .set({
-          name: name.trim(),
-          passwordHash: hashPassword(password, salt),
-          salt,
-          document: nextDocument,
-          updatedAt: new Date(),
-        })
-        .where(eq(customerUsersTable.id, existing.id));
-
-      const normalizedAffiliateCode = normalizeAffiliateCode(affiliateCode);
-      if (normalizedAffiliateCode) {
-        const affiliate = await resolveAffiliateByCode(normalizedAffiliateCode, tenantId);
-        if (affiliate && affiliate.userId !== existing.id) {
-          await registerAffiliateLead({
-            tenantId,
-            affiliateUserId: affiliate.userId,
-            referredUserId: existing.id,
-            referredEmail: normalizedEmail,
-          });
-        }
-      }
-
-      await attachGuestOrdersForCustomer({
-        userId: existing.id,
-        email: normalizedEmail,
-        document: nextDocument,
-        tenantId,
-      });
-      removeCustomerSessionsForUser(existing.id);
-
-      const session = createCustomerSession({ tenantId, userId: existing.id, email: normalizedEmail, name: name.trim() });
-      res.status(201).json({
-        token: session.token,
-        expiresIn: session.expiresInSeconds,
-        user: {
-          id: existing.id,
-          name: name.trim(),
-          email: normalizedEmail,
-        },
+      // Conta aberta pela loja (por exemplo, ao dar saldo a um convidado).
+      // Sem confirmação de e-mail, quem se cadastra não prova que é o dono,
+      // então a senha dessa conta só é definida pela loja.
+      res.status(409).json({
+        error: "ACCOUNT_SET_BY_STORE",
+        message: "A loja já abriu uma conta com esse e-mail. Fale com a loja para receber sua senha.",
       });
       return;
     }
@@ -175,7 +138,6 @@ router.post("/auth/register", async (req, res) => {
     await attachGuestOrdersForCustomer({
       userId: id,
       email: normalizedEmail,
-      document: parsedDocument.document,
       tenantId,
     });
 
@@ -235,7 +197,7 @@ router.post("/auth/login", async (req, res) => {
     if (isUnsetCustomerPassword(user.salt)) {
       res.status(401).json({
         error: "PASSWORD_NOT_SET",
-        message: "Esta conta ainda não tem senha. Em Criar conta, use o mesmo e-mail e escolha uma senha.",
+        message: "Esta conta ainda não tem senha. Fale com a loja para receber sua senha.",
       });
       return;
     }
@@ -252,19 +214,17 @@ router.post("/auth/login", async (req, res) => {
       return;
     }
 
-    let savedDocument = String(user.document || "").replace(/\D/g, "") || null;
+    const savedDocument = String(user.document || "").replace(/\D/g, "") || null;
     if (parsedDocument.document && !savedDocument) {
       await db
         .update(customerUsersTable)
         .set({ document: parsedDocument.document, updatedAt: new Date() })
         .where(eq(customerUsersTable.id, user.id));
-      savedDocument = parsedDocument.document;
     }
 
     await attachGuestOrdersForCustomer({
       userId: user.id,
       email: user.email,
-      document: parsedDocument.document || savedDocument,
       tenantId,
     });
 

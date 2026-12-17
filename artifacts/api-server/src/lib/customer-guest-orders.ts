@@ -2,7 +2,6 @@ import { db, ordersTable } from "@workspace/db";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { DEFAULT_TENANT_ID } from "./tenant-context";
 import { grantInsuranceCashbackIfEligible } from "./customer-wallet";
-import { normalizeCustomerDocument } from "./customer-document";
 
 function buildOrderTenantWhere(tenantId: string) {
   if (tenantId === DEFAULT_TENANT_ID) {
@@ -11,35 +10,26 @@ function buildOrderTenantWhere(tenantId: string) {
   return eq(ordersTable.tenantId, tenantId);
 }
 
-function digitsDocumentSql(digits: string) {
-  return sql`REPLACE(REPLACE(REPLACE(REPLACE(${ordersTable.clientDocument}, '.', ''), '-', ''), '/', ''), ' ', '') = ${digits}`;
-}
-
+/**
+ * Liga à conta do cliente os pedidos feitos como convidado com o mesmo e-mail.
+ *
+ * O CPF não é usado para ligar pedidos: ele é digitado pelo próprio cliente no
+ * cadastro e no login, sem conferência, então não prova que os pedidos são dele.
+ */
 export async function attachGuestOrdersForCustomer(input: {
   userId: string;
   email: string;
-  document?: string | null;
   tenantId: string;
 }): Promise<number> {
   const userId = String(input.userId || "").trim();
   const normalizedEmail = String(input.email || "").trim().toLowerCase();
-  const document = normalizeCustomerDocument(input.document);
   const tenantId = String(input.tenantId || "").trim() || DEFAULT_TENANT_ID;
-  if (!userId || !tenantId || (!normalizedEmail && document.length !== 11)) return 0;
-
-  const identityMatch = document.length === 11 && normalizedEmail
-    ? or(
-      sql`lower(trim(${ordersTable.clientEmail})) = ${normalizedEmail}`,
-      digitsDocumentSql(document),
-    )
-    : document.length === 11
-      ? digitsDocumentSql(document)
-      : sql`lower(trim(${ordersTable.clientEmail})) = ${normalizedEmail}`;
+  if (!userId || !tenantId || !normalizedEmail) return 0;
 
   const where = and(
     buildOrderTenantWhere(tenantId),
     isNull(ordersTable.userId),
-    identityMatch,
+    sql`lower(trim(${ordersTable.clientEmail})) = ${normalizedEmail}`,
   );
 
   const guests = await db.select().from(ordersTable).where(where);
