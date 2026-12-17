@@ -30,3 +30,10 @@ Thumbs.db
 # Scripts de utilidade temporários
 lib/db/reset.js
 seed-admin.ts
+
+# Arquivos com segredos ou dados de clientes não entram no repositório
+.env.*
+!.env.example
+attached_assets/*vari*veis*ambiente*
+attached_assets/*.csv
+pedidos-*.csv
