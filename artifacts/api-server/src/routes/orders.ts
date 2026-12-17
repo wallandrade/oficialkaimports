@@ -1200,15 +1200,9 @@ function parseOrderItemsForInventory(raw: unknown): Array<{ productId: string | 
 }
 
 async function attachLegacyGuestOrdersToCustomer(userId: string, email: string, tenantId: string): Promise<void> {
-  const [user] = await db
-    .select({ document: customerUsersTable.document })
-    .from(customerUsersTable)
-    .where(eq(customerUsersTable.id, userId))
-    .limit(1);
   await attachGuestOrdersForCustomer({
     userId,
     email,
-    document: user?.document,
     tenantId,
   });
 }

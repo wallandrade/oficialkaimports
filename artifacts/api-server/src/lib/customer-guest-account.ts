@@ -168,7 +168,6 @@ export async function ensureGuestCustomerAccount(input: { tenantId: string; emai
     await attachGuestOrdersForCustomer({
       userId: customer.id,
       email: customer.email,
-      document: customer.document,
       tenantId,
     });
     return { ok: true, customer };
@@ -206,7 +205,6 @@ export async function ensureGuestCustomerAccount(input: { tenantId: string; emai
     await attachGuestOrdersForCustomer({
       userId: raced.id,
       email: raced.email,
-      document: raced.document,
       tenantId,
     });
     return { ok: true, customer: raced };
@@ -215,7 +213,6 @@ export async function ensureGuestCustomerAccount(input: { tenantId: string; emai
   await attachGuestOrdersForCustomer({
     userId: id,
     email,
-    document: profile.document,
     tenantId,
   });
 

@@ -19539,7 +19539,7 @@ function CustomersPanel({
       }
       const available = Number(data.availableCredit || 0);
       toast.success(createdFromGuest || data.createdAccount
-        ? `Conta de "${walletCustomer.name}" aberta e saldo atualizado. Disponível: ${formatCurrency(available)}. O cliente define a senha em Criar conta, ou você em Alterar senha.`
+        ? `Conta de "${walletCustomer.name}" aberta e saldo atualizado. Disponível: ${formatCurrency(available)}. Para o cliente entrar, defina a senha dele em Alterar senha.`
         : `Saldo de "${walletCustomer.name}" atualizado. Disponível: ${formatCurrency(available)}.`);
       setWalletCustomer(null);
       setWalletAmount("");

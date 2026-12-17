@@ -30,6 +30,8 @@ const EMAILS = {
   shared: "gwc-shared@example.test",
   real: "gwc-real@example.test",
   pass: "gwc-pass@example.test",
+  cpfVictim: "gwc-cpf-victim@example.test",
+  cpfIntruder: "gwc-cpf-intruder@example.test",
 };
 const ORDERS = {
   lojaOld: "gwc-order-loja-old",
@@ -38,6 +40,7 @@ const ORDERS = {
   sharedLoja: "gwc-order-shared-loja",
   sharedFilial: "gwc-order-shared-filial",
   pass: "gwc-order-pass",
+  cpfVictim: "gwc-order-cpf-victim",
 };
 
 const { db, pool, adminSessionsTable, customerUsersTable, customerWalletLedgerTable, ordersTable } = await import("@workspace/db");
@@ -146,6 +149,7 @@ test.before(async () => {
     order(ORDERS.sharedLoja, LOJA, EMAILS.shared, "Compartilhado Loja", "90000000033", newer),
     order(ORDERS.sharedFilial, FILIAL, EMAILS.shared, "Compartilhado Filial", "90000000033", newer),
     order(ORDERS.pass, LOJA, EMAILS.pass, "Cliente Senha", "90000000044", newer),
+    order(ORDERS.cpfVictim, LOJA, EMAILS.cpfVictim, "Cliente CPF", "900.000.000-55", newer),
   ]);
 });
 
@@ -251,17 +255,27 @@ test("admin credita convidado uma vez, isolado por loja, e o cliente consegue en
   assert.equal(blockedLogin.status, 401);
   assert.equal(blockedLogin.json.error, "PASSWORD_NOT_SET");
 
+  // Sem confirmação de e-mail, o cadastro não pode definir a senha de conta aberta pela loja.
   const claimed = await call("POST", "/api/auth/register", "", {
     name: "Liliany Conta",
     email: EMAILS.loja,
     password: "senha-da-liliany",
   });
-  assert.equal(claimed.status, 201);
-  assert.equal(typeof claimed.json.token, "string");
+  assert.equal(claimed.status, 409);
+  assert.equal(claimed.json.error, "ACCOUNT_SET_BY_STORE");
+  assert.equal(claimed.json.token, undefined);
   const afterClaim = await usersByEmail(EMAILS.loja);
   assert.equal(afterClaim.length, 1);
-  assert.equal(afterClaim[0]?.name, "Liliany Conta");
-  assert.equal(String(afterClaim[0]?.salt || "").startsWith("nopass:"), false);
+  assert.equal(afterClaim[0]?.name, "Liliany Rodrigues");
+  assert.equal(String(afterClaim[0]?.salt || "").startsWith("nopass:"), true);
+
+  const setByStore = await call(
+    "PATCH",
+    `/api/admin/customers/${encodeURIComponent(String(afterClaim[0]?.id))}/password`,
+    TOKENS.primary,
+    { password: "senha-da-liliany" },
+  );
+  assert.equal(setByStore.status, 200);
 
   const login = await call("POST", "/api/auth/login", "", {
     email: EMAILS.loja,
@@ -276,7 +290,7 @@ test("admin credita convidado uma vez, isolado por loja, e o cliente consegue en
     password: "outra-senha-123",
   });
   assert.equal(duplicateRegister.status, 409);
-  assert.equal((await usersByEmail(EMAILS.loja))[0]?.name, "Liliany Conta");
+  assert.equal((await usersByEmail(EMAILS.loja))[0]?.name, "Liliany Rodrigues");
 
   const reused = await call("POST", "/api/admin/wallet/adjust", TOKENS.primary, {
     customerUserId: `guest:${EMAILS.real}`,
@@ -345,6 +359,25 @@ test("admin credita convidado uma vez, isolado por loja, e o cliente consegue en
     password: "senha-do-admin",
   });
   assert.equal(passLogin.status, 200);
+});
+
+test("cadastro e login com o CPF de outra pessoa não puxam os pedidos dela", async () => {
+  const registered = await call("POST", "/api/auth/register", "", {
+    name: "Outra Pessoa",
+    email: EMAILS.cpfIntruder,
+    password: "senha-qualquer-123",
+    document: "90000000055",
+  });
+  assert.equal(registered.status, 201);
+  assert.equal(await orderUserId(ORDERS.cpfVictim), null);
+
+  const login = await call("POST", "/api/auth/login", "", {
+    email: EMAILS.cpfIntruder,
+    password: "senha-qualquer-123",
+    document: "90000000055",
+  });
+  assert.equal(login.status, 200);
+  assert.equal(await orderUserId(ORDERS.cpfVictim), null);
 });
 
 test.after(async () => {
