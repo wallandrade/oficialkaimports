@@ -1,4 +1,4 @@
-import { DEFAULT_TENANT_ID } from "./tenant-context";
+import { DEFAULT_TENANT_ID } from "./tenant-ids";
 
 /**
  * Login com acesso global da loja 1 que abre a Visão Geral já no próprio slug.

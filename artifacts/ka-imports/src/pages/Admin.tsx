@@ -132,12 +132,13 @@ function getToken() {
   return sessionStorage.getItem("adminToken") || localStorage.getItem("adminToken") || "";
 }
 
-// Retorna headers de autenticação para requisições admin
-function authHeaders() {
+// Retorna headers de autenticação para requisições admin.
+// O objeto é montado sem união: `Authorization?: undefined` não cabe em HeadersInit.
+function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = getToken();
-  return token
-    ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
-    : { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
 }
 
 function isAutomaticMarketingExpenseId(id: string): boolean {
@@ -930,7 +931,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { AnimatePresence, motion } from "framer-motion";
-import { formatCurrency, formatDateOnlyBR } from "@/lib/utils";
+import { formatCurrency, formatDateOnlyBR, type SavedSellerItem } from "@/lib/utils";
 import { canReship, cappedLineDiscount, orderLineGross, orderLineNet, parseInsurancePlan, parseInsuranceSettingsFromMap, resolveCheckoutInsurance, type InsuranceProblem } from "@/lib/checkout-insurance";
 import { parseMotoboyDistanceEnabled } from "@/lib/motoboy-distance-config";
 import { AdminInsurancePanel } from "@/components/admin/AdminInsurancePanel";
