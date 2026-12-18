@@ -77,11 +77,12 @@ function SearchBar({
   placeholder = "Buscar produtos...",
   inputClassName = "",
   onClear,
+  fullWidthDropdownOnMobile = false,
 }: {
   searchValue: string;
   setSearchValue: (v: string) => void;
   onSearch: () => void;
-  onSelectSuggestion: (name: string) => void;
+  onSelectSuggestion: (product: ProductSuggestion) => void;
   suggestions: ProductSuggestion[];
   showSuggestions: boolean;
   setShowSuggestions: (v: boolean) => void;
@@ -92,6 +93,8 @@ function SearchBar({
   placeholder?: string;
   inputClassName?: string;
   onClear?: () => void;
+  /** No celular, a lista abre na largura do cabeçalho (o pai precisa ser relative). */
+  fullWidthDropdownOnMobile?: boolean;
 }) {
   const [, setLocation] = useLocation();
 
@@ -101,7 +104,7 @@ function SearchBar({
   }
 
   return (
-    <div ref={wrapperRef} className={`relative ${className}`}>
+    <div ref={wrapperRef} className={`${fullWidthDropdownOnMobile ? "md:relative" : "relative"} ${className}`}>
       <div className="relative group">
         <Search
           className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground group-focus-within:text-primary transition-colors pointer-events-none"
@@ -132,15 +135,17 @@ function SearchBar({
       </div>
 
       {showSuggestions && suggestions.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-border rounded-2xl shadow-xl overflow-hidden z-50">
+        <div
+          className={`absolute top-full mt-1 max-h-80 overflow-y-auto overscroll-contain bg-white border border-border rounded-2xl shadow-xl z-50 ${fullWidthDropdownOnMobile ? "left-3 right-3 md:left-0 md:right-0" : "left-0 right-0"}`}
+        >
           {suggestions.map((p) => {
             const promoActive = p.promoPrice && (!p.promoEndsAt || new Date() < new Date(p.promoEndsAt));
             const price = promoActive ? p.promoPrice! : p.price;
             return (
               <button
                 key={p.id}
-                onMouseDown={() => onSelectSuggestion(p.name)}
-                onTouchEnd={(e) => { e.preventDefault(); onSelectSuggestion(p.name); }}
+                type="button"
+                onClick={() => onSelectSuggestion(p)}
                 className="w-full flex items-center gap-3 px-4 py-3 hover:bg-primary/5 text-left transition-colors border-b border-border/40 last:border-0"
               >
                 {p.image ? (
@@ -272,16 +277,14 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
     }
   }
 
-  function selectSuggestion(name: string) {
-    setSearchValue(name);
+  // Tocar num resultado abre a página do produto, como na Yuri Imports.
+  function selectSuggestion(product: ProductSuggestion) {
+    setSearchValue("");
     setShowSuggestions(false);
     setMobileSearchOpen(false);
     setMenuOpen(false);
-    if (isPharma) {
-      setLocation(pharmaCatalogHref(sellerHomeHref, { ...pharmaFilters, q: name }));
-      return;
-    }
-    setLocation(`${sellerHomeHref}?q=${encodeURIComponent(name)}`);
+    const productId = encodeURIComponent(product.id);
+    setLocation(sellerSlug ? `/${encodeURIComponent(sellerSlug)}/produto/${productId}` : `/produto/${productId}`);
   }
 
   function clearPharmaSearch() {
@@ -391,6 +394,7 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
               placeholder="Buscar produtos.."
               inputClassName="h-10 border-0 bg-[#f3f4f6] text-sm"
               onClear={clearPharmaSearch}
+              fullWidthDropdownOnMobile
             />
           )}
           isLoggedIn={isLoggedIn}

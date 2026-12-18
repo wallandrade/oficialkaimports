@@ -108,7 +108,7 @@ export function PharmaStoreChrome({
 
   return (
     <div className="ka-pharma-header sticky top-0 z-40 w-full border-b border-black/5 bg-white">
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="relative flex items-center gap-2 px-3 py-2">
         <button
           type="button"
           className="md:hidden shrink-0 p-1.5 rounded-full text-neutral-700"
