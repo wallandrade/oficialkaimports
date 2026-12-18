@@ -35,6 +35,8 @@ function shuffled<T>(arr: T[]): T[] {
   return a;
 }
 
+// Cada compra real aparece uma vez por visita: repetir a mesma compra em
+// loop passaria a ideia de mais vendas do que houve.
 class Deck {
   private items: Entry[];
   private index = 0;
@@ -43,16 +45,12 @@ class Deck {
     this.items = shuffled(entries);
   }
 
-  get length() { return this.items.length; }
+  get length() { return this.items.length - this.index; }
 
   next(): Entry | null {
-    if (!this.items.length) return null;
+    if (this.index >= this.items.length) return null;
     const entry = this.items[this.index];
     this.index++;
-    if (this.index >= this.items.length) {
-      this.items = shuffled(this.items);
-      this.index = 0;
-    }
     return entry;
   }
 }
@@ -80,14 +78,14 @@ export default function SocialProofWidget() {
       .then((data: Feed) => {
         if (!data.enabled) return;
 
-        // Support both new (realEntries/fillEntries) and old (entries) API formats
-        let real: Entry[] = data.realEntries ?? [];
-        let fill: Entry[] = data.fillEntries ?? [];
-        if (!real.length && !fill.length && data.entries?.length) {
+        // Só compras reais. Entradas inventadas (manuais ou auto-geradas) não
+        // aparecem, mesmo que uma API antiga ainda as mande.
+        let real: Entry[] = (data.realEntries ?? []).filter((e) => e.source === "real");
+        if (!real.length && data.entries?.length) {
           real = data.entries.filter((e) => e.source === "real");
-          fill = data.entries.filter((e) => e.source !== "real");
         }
-        if (!real.length && !fill.length) return;
+        const fill: Entry[] = [];
+        if (!real.length) return;
 
         realDeck.current = new Deck(real);
         fillDeck.current = new Deck(fill);

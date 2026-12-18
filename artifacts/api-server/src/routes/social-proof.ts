@@ -3,6 +3,7 @@ import { db, socialProofSettingsTable, socialProofFakeEntriesTable, ordersTable,
 import { eq, desc, and, gte, ne, isNull, or } from "drizzle-orm";
 import { requirePrimaryAdmin } from "./admin-auth";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
+import { realSocialProofEntries, type SocialProofEntry } from "../lib/social-proof-core";
 
 const router: IRouter = Router();
 
@@ -133,16 +134,23 @@ router.get("/social-proof/feed", async (req, res) => {
     const settings = await getSettings();
     if (!settings.enabled) { res.json({ enabled: false, realEntries: [], fillEntries: [] }); return; }
 
-    type Entry = { firstName: string; city: string; productName: string; source: "real" | "fake" | "auto" };
-    const realEntries: Entry[] = [];
-    const fillEntries: Entry[] = [];
+    // Só compras reais vão para a loja. Cards manuais e auto-gerados
+    // (socialProofFakeEntriesTable) continuam no painel, mas não aparecem mais
+    // para o cliente: mostrar compra que não aconteceu é propaganda enganosa (CDC).
+    let realEntries: SocialProofEntry[] = [];
+    const fillEntries: SocialProofEntry[] = [];
 
     // ── Real sales (within the configured window, e.g. last 2 hours) ──
     if (settings.showRealSales) {
       const windowHours = settings.realWindowHours ?? 2;
       const windowStart = new Date(Date.now() - windowHours * 60 * 60 * 1000);
       const orders = await db
-        .select()
+        .select({
+          status: ordersTable.status,
+          clientName: ordersTable.clientName,
+          addressCity: ordersTable.addressCity,
+          products: ordersTable.products,
+        })
         .from(ordersTable)
         .where(and(
           eq(ordersTable.status, "paid"),
@@ -152,36 +160,7 @@ router.get("/social-proof/feed", async (req, res) => {
         .orderBy(desc(ordersTable.createdAt))
         .limit(50);
 
-      for (const order of orders) {
-        if (!order.clientName || !order.addressCity) continue;
-        const firstName = order.clientName.trim().split(/\s+/)[0];
-        const products = (order.products ?? []) as Array<{ name?: string }>;
-        for (const item of products) {
-          const productName = item.name ?? "";
-          if (!productName) continue;
-          realEntries.push({ firstName, city: order.addressCity, productName, source: "real" });
-        }
-      }
-    }
-
-    // ── Manual fake entries (fill) — excludes auto-generated rows ──
-    if (settings.showFakeCards) {
-      const fakeEntries = await db.select().from(socialProofFakeEntriesTable)
-        .where(eq(socialProofFakeEntriesTable.isAuto, false))
-        .orderBy(desc(socialProofFakeEntriesTable.id));
-      for (const f of fakeEntries) {
-        fillEntries.push({ firstName: f.firstName, city: f.city, productName: f.productName, source: "fake" });
-      }
-    }
-
-    // ── Auto-generated entries (read from DB, saved via admin generate button) ──
-    if (settings.autoGenerate) {
-      const autoEntries = await db.select().from(socialProofFakeEntriesTable)
-        .where(eq(socialProofFakeEntriesTable.isAuto, true))
-        .orderBy(desc(socialProofFakeEntriesTable.id));
-      for (const e of autoEntries) {
-        fillEntries.push({ firstName: e.firstName, city: e.city, productName: e.productName, source: "auto" });
-      }
+      realEntries = realSocialProofEntries(orders);
     }
 
     res.json({

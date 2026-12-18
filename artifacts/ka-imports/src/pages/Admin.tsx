@@ -9911,6 +9911,9 @@ export default function Admin() {
                           </p>
                         </div>
                       )}
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        A loja mostra só compras reais. Cards manuais e auto-gerados ficam guardados aqui, mas não aparecem para o cliente.
+                      </div>
                       <div className="flex items-center justify-between py-2 border-b border-border">
                         <div>
                           <p className="text-sm font-medium">Cards Extras (Manuais)</p>
