@@ -924,6 +924,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo, startTransiti
 import { useLocation } from "wouter";
 import { Loader2, Save, Plus, Trash2, X, CheckCircle, XCircle, Zap, Info, Pencil, MessageCircle, Tag, Bell, RefreshCw, Download, LogOut, QrCode, LinkIcon, Ticket, ShoppingBag, Clock, Upload, ChevronDown, ChevronUp, Copy, Users, Percent, Calendar, DollarSign, ShieldCheck, CreditCard, Truck, RotateCcw, UserPlus, Eye, EyeOff, ToggleLeft, Webhook, ImageOff, Lock, AlertTriangle, Star, Send, Mail, Store, Bike, MapPin, Search, Warehouse, Wallet, ArrowLeft, ArrowRight, Package } from "lucide-react";
 import { IconLucide } from "@/components/ui/IconLucide";
+import { AdminGroupedNav } from "@/components/admin/AdminGroupedNav";
 
 import { toast } from "sonner";
 
@@ -1438,7 +1439,7 @@ function OrderBumpsPanel({ bumps, products, form, setForm, creating, toggling, d
   );
 }
 
-type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos";
+type TabType = "painel" | "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos";
 type LojasSubTab = "criar" | "pedidos" | "cadastradas";
 type FilialScopeSubTab = "pedidos" | "produtos" | "estoque";
 
@@ -5956,7 +5957,7 @@ export default function Admin() {
   }, []);
 
   const fetchAll = useCallback(() => {
-    if (tab === "orders")          { fetchOrders(); fetchProducts(); fetchInventoryOverview(); }
+    if (tab === "orders" || tab === "painel") { fetchOrders(); fetchProducts(); fetchInventoryOverview(); }
     else if (tab === "charges")    fetchCharges();
     else if (tab === "users")      { fetchUsers(); fetchTenants(); }
     else if (tab === "customers")  fetchCustomers();
@@ -8210,7 +8211,8 @@ export default function Admin() {
           </div>
         </div>
 
-        {/* ── Dashboard Stats ─────────────────────────────────────────────── */}
+        {/* ── Dashboard Stats (Início > Painel) ───────────────────────────── */}
+        {tab === "painel" && (
         <div className="bg-white rounded-2xl border border-border/60 shadow-sm p-5 mb-6">
           {weeklyGoal?.enabled ? <SellerWeeklyGoalCard goal={weeklyGoal} /> : null}
           {/* Filter row */}
@@ -8479,10 +8481,14 @@ export default function Admin() {
             )}
           </div>
         </div>
+        )}
 
-        {/* Tabs */}
-        <div className="flex gap-0 mb-6 border-b border-border overflow-x-auto bg-white rounded-t-xl">
-          {([
+        {/* Menu (grupos em components/admin/adminNav.ts) */}
+        <AdminGroupedNav
+          activeTab={tab}
+          onSelect={(key) => setTab(key as TabType)}
+          tabs={([
+            { key: "painel" as TabType, label: "Painel", icon: "LayoutDashboard" },
             { key: "orders", label: "Pedidos", icon: "QrCode", count: orders.length },
             ...(canManageInventoryTab ? [
               { key: "inventory" as TabType, label: "Estoque", icon: "Package", count: pendingReshipments.length || undefined },
@@ -8536,19 +8542,8 @@ export default function Admin() {
               ...(canManageTenants ? [{ key: "lojas" as TabType, label: "Lojas", icon: "Store" }] : []),
             ] : []),
             { key: "webhook", label: "Webhook", icon: "Link" },
-          ] as Array<{ key: TabType; label: string; icon: string; count?: number }>).map(({ key, label, icon, count }) => (
-            <button key={key}
-              onClick={() => setTab(key)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${tab === key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-            >
-              <IconLucide name={icon} className="w-4 h-4" />
-              {label}
-              {count !== undefined && (
-                <span className="ml-1 bg-primary/10 text-primary text-xs px-1.5 py-0.5 rounded-full">{count}</span>
-              )}
-            </button>
-          ))}
-        </div>
+          ] as Array<{ key: TabType; label: string; icon: string; count?: number }>)}
+        />
 
         {(tab === "orders" || tab === "charges") && (
           <AdminOrdersChargesSearchShell
