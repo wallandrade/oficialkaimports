@@ -1,4 +1,5 @@
-import { DEFAULT_TENANT_ID } from "./tenant-context";
+// Constante local: importar tenant-context puxa o banco e quebra o teste sem DATABASE_URL.
+const DEFAULT_TENANT_ID = "tenant_loja1";
 
 /**
  * Login com acesso global da loja 1 que abre a Visão Geral já no próprio slug.

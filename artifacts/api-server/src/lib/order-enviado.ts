@@ -1,6 +1,7 @@
 import { db, inventoryBalancesTable, inventoryMovementsTable, motoboyDeliveryReservationsTable, orderShipmentsTable, ordersTable, productsTable } from "@workspace/db";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { DEFAULT_TENANT_ID } from "./tenant-context";
+import { isMotoboyEnviadoStockWaiver } from "./order-enviado-core";
 import { registerInventoryEntry } from "./reshipments";
 import { completeOrderLogistics } from "./order-logistics";
 import { broadcastNotification } from "../routes/notifications";
@@ -95,10 +96,7 @@ function wrapYuryInventoryError(error: unknown): never {
   throw error;
 }
 
-/** Motoboy marca enviado mesmo se a baixa falhar. O desconto só fica se a Yury aceitar. */
-export function isMotoboyEnviadoStockWaiver(pool: string, _code?: string): boolean {
-  return pool === "motoboy";
-}
+export { isMotoboyEnviadoStockWaiver };
 
 function waivedMotoboyStock(pool: KaInventoryExitPool, _error: unknown): boolean {
   return isMotoboyEnviadoStockWaiver(pool);

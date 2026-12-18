@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isMotoboyEnviadoStockWaiver } from "./order-enviado";
+import { isMotoboyEnviadoStockWaiver } from "./order-enviado-core";
 
 test("pedido motoboy marca enviado se a baixa da Yury falhar", () => {
   assert.equal(isMotoboyEnviadoStockWaiver("motoboy", "INSUFFICIENT_STOCK"), true);
