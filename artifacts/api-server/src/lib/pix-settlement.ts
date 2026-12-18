@@ -299,6 +299,10 @@ export function regeneratePixChargeDecision(input: {
   orderStatus: string;
   orderTotal: number;
   clientAmount: number;
+  /** Transação ligada ao pedido hoje (vazio se o pedido ainda não tem PIX). */
+  currentTransactionId?: string | null;
+  /** Transação que a tela do PIX tem em mãos (a que expirou). */
+  previousTransactionId?: string | null;
 }): { ok: true; chargeAmount: number } | { ok: false; httpStatus: number; reason: string } {
   if (!input.orderFound) return { ok: false, httpStatus: 404, reason: "order_not_found" };
   const status = input.orderStatus.trim().toLowerCase();
@@ -307,6 +311,12 @@ export function regeneratePixChargeDecision(input: {
   }
   if (!moneyEquals(input.clientAmount, input.orderTotal)) {
     return { ok: false, httpStatus: 400, reason: "amount_mismatch" };
+  }
+  // Se o pedido já tem um PIX, só troca quem mostra esse PIX: o número do
+  // pedido sozinho não basta para gerar outro e invalidar o QR do cliente.
+  const current = String(input.currentTransactionId || "").trim();
+  if (current && !safeTokenEquals(current, String(input.previousTransactionId || "").trim())) {
+    return { ok: false, httpStatus: 403, reason: "not_current_charge" };
   }
   return { ok: true, chargeAmount: input.orderTotal };
 }

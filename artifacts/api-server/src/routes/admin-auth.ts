@@ -7,15 +7,14 @@ import { defaultSellerFilterForAdmin } from "../lib/admin-default-seller-filter"
 import { resolveSellerAccess } from "../lib/admin-seller-scope-core";
 import { pickPreferredAdminTenant } from "../lib/admin-tenant-pick";
 import { publicErrorMessage } from "../lib/safe-log";
+import { hashAdminPassword, verifyAdminPassword, safeEqualText } from "../lib/admin-password";
+import { adminLoginLimitConfigFromEnv, createAdminLoginLimiter, type AdminLoginKeys } from "../lib/admin-login-limit";
 
 const router: IRouter = Router();
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const IS_PRODUCTION = String(process.env.NODE_ENV || "").toLowerCase() === "production";
 const ADMIN_AUTH_VERBOSE_LOGS = String(process.env.ADMIN_AUTH_VERBOSE_LOGS || "false").toLowerCase() === "true";
 const ADMIN_ALLOW_QUERY_TOKEN = String(process.env.ADMIN_ALLOW_QUERY_TOKEN || "false").toLowerCase() === "true";
-const ADMIN_LOGIN_RATE_WINDOW_MS = Number(process.env.ADMIN_LOGIN_RATE_WINDOW_MS || 10 * 60 * 1000);
-const ADMIN_LOGIN_RATE_MAX_ATTEMPTS = Number(process.env.ADMIN_LOGIN_RATE_MAX_ATTEMPTS || 8);
-const ADMIN_LOGIN_RATE_BLOCK_MS = Number(process.env.ADMIN_LOGIN_RATE_BLOCK_MS || 15 * 60 * 1000);
 const ADMIN_SESSION_COOKIE_NAME = String(process.env.ADMIN_SESSION_COOKIE_NAME || "admin_session").trim();
 const ADMIN_SESSION_COOKIE_SAMESITE = (() => {
   const raw = String(process.env.ADMIN_SESSION_COOKIE_SAMESITE || (process.env.NODE_ENV === "production" ? "none" : "lax")).trim().toLowerCase();
@@ -51,7 +50,7 @@ export type AdminScope = {
 };
 
 let adminSellerScopeMapCache: Record<string, string> | null = null;
-const adminLoginRateBuckets = new Map<string, { count: number; resetAt: number; blockedUntil: number }>();
+const adminLoginLimiter = createAdminLoginLimiter(adminLoginLimitConfigFromEnv(process.env));
 
 function respondInternalError(res: Response, message: string, err: unknown) {
   if (!IS_PRODUCTION) {
@@ -65,39 +64,19 @@ function respondInternalError(res: Response, message: string, err: unknown) {
   res.status(500).json({ error: "INTERNAL_ERROR", message });
 }
 
+// IP que a loja informa (primeiro do X-Forwarded-For): o cliente consegue trocar.
 function getRequestIp(req: Request): string {
   const xf = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim();
   return xf || req.ip || "unknown";
 }
 
-function cleanupExpiredAdminLoginBuckets(now: number): void {
-  for (const [key, bucket] of adminLoginRateBuckets.entries()) {
-    if (bucket.blockedUntil <= now && bucket.resetAt <= now) {
-      adminLoginRateBuckets.delete(key);
-    }
-  }
+// IP que conectou de fato (o proxy de confiança acrescenta no fim do X-Forwarded-For).
+function getEdgeIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || "unknown";
 }
 
-function getAdminLoginBucket(ip: string, now: number): { count: number; resetAt: number; blockedUntil: number } {
-  const existing = adminLoginRateBuckets.get(ip);
-  if (!existing || existing.resetAt <= now) {
-    const fresh = { count: 0, resetAt: now + ADMIN_LOGIN_RATE_WINDOW_MS, blockedUntil: 0 };
-    adminLoginRateBuckets.set(ip, fresh);
-    return fresh;
-  }
-  return existing;
-}
-
-function registerAdminLoginFailure(ip: string, now: number): void {
-  const bucket = getAdminLoginBucket(ip, now);
-  bucket.count += 1;
-  if (bucket.count >= ADMIN_LOGIN_RATE_MAX_ATTEMPTS) {
-    bucket.blockedUntil = Math.max(bucket.blockedUntil, now + ADMIN_LOGIN_RATE_BLOCK_MS);
-  }
-}
-
-function clearAdminLoginFailures(ip: string): void {
-  adminLoginRateBuckets.delete(ip);
+function adminLoginKeys(req: Request, username: string): AdminLoginKeys {
+  return { clientIp: getRequestIp(req), edgeIp: getEdgeIp(req), username };
 }
 
 function redactToken(token: string): string {
@@ -283,8 +262,9 @@ export async function verifyCurrentAdminPassword(req: Request, password: string)
   }
 
   if (!user) return false;
-  const hash = hashPassword(plain, user.salt);
-  return hash === user.passwordHash;
+  const check = await verifyAdminPassword(plain, user);
+  if (check.ok && check.needsRehash) await upgradeAdminPasswordHash(user.id, plain);
+  return check.ok;
 }
 
 // Utilitário para limpar sessões expiradas do banco
@@ -296,14 +276,22 @@ async function purgeExpiredSessions() {
 }
 
 // --------------------------------------------------------------------------
-// Password hashing (using built-in crypto — no external deps)
+// Senhas: scrypt (lib/admin-password). Hash antigo (sha256) é aceito e
+// regravado no formato novo no primeiro login que conferir.
 // --------------------------------------------------------------------------
-function hashPassword(password: string, salt: string): string {
-  return crypto.createHash("sha256").update(password + salt).digest("hex");
+let dummyAdminPassword: Promise<{ passwordHash: string; salt: string }> | null = null;
+function dummyAdminPasswordRecord(): Promise<{ passwordHash: string; salt: string }> {
+  if (!dummyAdminPassword) dummyAdminPassword = hashAdminPassword(crypto.randomBytes(16).toString("hex"));
+  return dummyAdminPassword;
 }
 
-function generateSalt(): string {
-  return crypto.randomBytes(16).toString("hex");
+async function upgradeAdminPasswordHash(userId: string, plain: string): Promise<void> {
+  try {
+    const next = await hashAdminPassword(plain);
+    await db.update(adminUsersTable).set(next).where(eq(adminUsersTable.id, userId));
+  } catch (err) {
+    console.warn("[AdminAuth] não consegui atualizar o hash da senha:", publicErrorMessage(err, "erro"));
+  }
 }
 
 function getEnvAdminCredentials(): EnvAdminCredential[] {
@@ -330,8 +318,7 @@ function getEnvAdminCredentials(): EnvAdminCredential[] {
 
 async function ensureAdminUserFromEnvCredential(credential: EnvAdminCredential): Promise<{ username: string; isPrimary: boolean }> {
   const targetUsername = String(credential.username || "").trim().toLowerCase();
-  const salt = generateSalt();
-  const passwordHash = hashPassword(credential.password, salt);
+  const { passwordHash, salt } = await hashAdminPassword(credential.password);
 
   let user = (
     await db
@@ -384,11 +371,11 @@ async function seedFromEnvUsers() {
     const existingUser = await db.select({ id: adminUsersTable.id }).from(adminUsersTable).where(eq(adminUsersTable.username, normalizedUsername)).limit(1);
     if (existingUser.length > 0) continue;
 
-    const salt = generateSalt();
+    const { passwordHash, salt } = await hashAdminPassword(u.password);
     await db.insert(adminUsersTable).values({
       id:           crypto.randomBytes(8).toString("hex"),
       username:     normalizedUsername,
-      passwordHash: hashPassword(u.password, salt),
+      passwordHash,
       salt,
       isPrimary:    u.isPrimary,
     });
@@ -506,30 +493,36 @@ export async function getSessionInfo(req: Request) {
 // --------------------------------------------------------------------------
 router.post("/admin/login", async (req, res) => {
   const { username, password } = req.body as { username?: string; password?: string };
-  const ip = getRequestIp(req);
   const now = Date.now();
+  const typedUsername = typeof username === "string" ? username.trim().toLowerCase() : "";
+  const limitKeys = adminLoginKeys(req, typedUsername);
 
-  cleanupExpiredAdminLoginBuckets(now);
-  const bucket = getAdminLoginBucket(ip, now);
-  if (bucket.blockedUntil > now) {
-    const retryAfterSec = Math.max(1, Math.ceil((bucket.blockedUntil - now) / 1000));
-    res.setHeader("Retry-After", String(retryAfterSec));
+  const limit = adminLoginLimiter.check(limitKeys, now);
+  if (limit.blocked) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
     res.status(429).json({
       error: "RATE_LIMITED",
       message: "Muitas tentativas de login. Tente novamente em instantes.",
-      retryAfterSec,
+      retryAfterSec: limit.retryAfterSec,
     });
     return;
   }
 
-  if (!username || !password) {
+  if (typeof username !== "string" || typeof password !== "string" || !typedUsername || !password) {
     res.status(400).json({ error: "INVALID_INPUT", message: "Usuário e senha são obrigatórios." });
     return;
   }
 
+  const rejectInvalid = () => {
+    adminLoginLimiter.registerFailure(limitKeys, now);
+    res.status(401).json({ error: "INVALID_CREDENTIALS", message: "Usuário ou senha incorretos." });
+  };
+
   try {
-    const normalizedUsername = username.trim().toLowerCase();
-    const envCredential = getEnvAdminCredentials().find((item) => item.username === normalizedUsername && item.password === password);
+    const normalizedUsername = typedUsername;
+    const envCredential = getEnvAdminCredentials().find(
+      (item) => item.username === normalizedUsername && safeEqualText(item.password, password),
+    );
 
     const users = await db
       .select()
@@ -554,38 +547,32 @@ router.post("/admin/login", async (req, res) => {
     }
 
     if (!user) {
-      registerAdminLoginFailure(ip, now);
-      res.status(401).json({ error: "INVALID_CREDENTIALS", message: "Usuário ou senha incorretos." });
+      // Mesmo custo de uma senha conferida, para o tempo não revelar se o usuário existe.
+      await verifyAdminPassword(password, await dummyAdminPasswordRecord());
+      rejectInvalid();
       return;
     }
 
-    const hash = hashPassword(password, user.salt);
-    if (hash !== user.passwordHash) {
-      if (envCredential) {
-        const synced = await ensureAdminUserFromEnvCredential(envCredential);
-        user = {
-          ...(await db.select().from(adminUsersTable).where(eq(adminUsersTable.username, synced.username)).limit(1))[0],
-        };
-      }
-
-      const retryHash = hashPassword(password, user.salt);
-      if (retryHash !== user.passwordHash) {
-        registerAdminLoginFailure(ip, now);
-        res.status(401).json({ error: "INVALID_CREDENTIALS", message: "Usuário ou senha incorretos." });
-        return;
-      }
-
-    } else {
-      // ok
+    let check = await verifyAdminPassword(password, user);
+    if (!check.ok && envCredential) {
+      // A senha da variável de ambiente mudou: regrava no banco e confere de novo.
+      const synced = await ensureAdminUserFromEnvCredential(envCredential);
+      user = {
+        ...(await db.select().from(adminUsersTable).where(eq(adminUsersTable.username, synced.username)).limit(1))[0],
+      };
+      check = await verifyAdminPassword(password, user);
     }
 
-    if (!user) {
-      registerAdminLoginFailure(ip, now);
-      res.status(401).json({ error: "INVALID_CREDENTIALS", message: "Usuário ou senha incorretos." });
+    if (!user || !check.ok) {
+      rejectInvalid();
       return;
     }
 
-    clearAdminLoginFailures(ip);
+    if (check.needsRehash) {
+      await upgradeAdminPasswordHash(user.id, password);
+    }
+
+    adminLoginLimiter.registerSuccess(limitKeys);
 
     await purgeExpiredSessions();
     const token = crypto.randomBytes(32).toString("hex");
@@ -776,7 +763,7 @@ router.post("/admin/users", requirePrimaryAdmin, async (req, res) => {
   }
 
   try {
-    const salt = generateSalt();
+    const { passwordHash: newPasswordHash, salt } = await hashAdminPassword(password);
     const id   = crypto.randomBytes(8).toString("hex");
     const grantPrimary = fullAccess === true;
     if (!grantPrimary) {
@@ -790,7 +777,7 @@ router.post("/admin/users", requirePrimaryAdmin, async (req, res) => {
     await db.insert(adminUsersTable).values({
       id,
       username:     username.trim().toLowerCase(),
-      passwordHash: hashPassword(password, salt),
+      passwordHash: newPasswordHash,
       salt,
       isPrimary:    grantPrimary,
     });
@@ -952,10 +939,10 @@ router.patch("/admin/users/:id/password", requireAdminAuth, async (req, res) => 
       return;
     }
 
-    const salt = generateSalt();
+    const { passwordHash: newPasswordHash, salt } = await hashAdminPassword(password);
     await db
       .update(adminUsersTable)
-      .set({ passwordHash: hashPassword(password, salt), salt })
+      .set({ passwordHash: newPasswordHash, salt })
       .where(eq(adminUsersTable.id, userId));
 
     res.json({ ok: true });

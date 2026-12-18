@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Copy, CheckCircle2, Clock, AlertCircle, MessageCircle, Loader2 } from "lucide-react";
 import { BrandLoader } from "@/components/BrandLoader";
 import { toast } from "sonner";
-import { useGetPixStatus, useGeneratePix } from "@workspace/api-client-react";
+import { useGetPixStatus } from "@workspace/api-client-react";
+import { getCheckoutSecurityHeaders } from "@/lib/checkout-security";
 import { formatCurrency, openSellerWhatsAppChat, prefetchActiveSellerWhatsApp } from "@/lib/utils";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -42,8 +43,6 @@ export default function PixPayment() {
   const [storedPix, setStoredPix] = useState<StoredPix | null>(null);
   const [isCopied, setIsCopied] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
-
-  const { mutate: generatePix } = useGeneratePix();
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pixStatusOptions: any = {
@@ -135,41 +134,46 @@ export default function PixPayment() {
     }
 
     setIsRegenerating(true);
-    generatePix(
-      {
-        data: {
-          client:          orderData.client,
-          products:        orderData.products,
-          amount:          orderData.amount,
-          shippingType:    orderData.shippingType,
+    try {
+      // A API só troca o PIX de quem mostra o PIX atual do pedido (previousTransactionId).
+      const resp = await fetch(`${BASE}/api/pix/generate`, {
+        method: "POST",
+        headers: await getCheckoutSecurityHeaders(),
+        body: JSON.stringify({
+          amount:           orderData.amount,
+          shippingType:     orderData.shippingType,
           includeInsurance: orderData.includeInsurance,
-          orderId:         orderData.orderId,
-        },
-      },
-      {
-        onSuccess: (response) => {
-          localStorage.setItem(
-            "currentPix",
-            JSON.stringify({
-              transactionId: response.transactionId,
-              expiresAt:     response.expiresAt,
-              pixCode:       response.pixCode,
-              pixBase64:     response.pixBase64,
-              pixImage:      response.pixImage,
-              orderId:       orderData.orderId,
-            })
-          );
-          setIsRegenerating(false);
-          setLocation(`${BASE}/pix/${response.transactionId}`);
-          setTimeout(() => window.location.reload(), 100);
-        },
-        onError: () => {
-          setIsRegenerating(false);
-          toast.error("Erro ao gerar novo PIX. Tente novamente.");
-        },
-      }
-    );
-  }, [checkoutHref, generatePix, setLocation]);
+          orderId:          orderData.orderId,
+          previousTransactionId: transactionId,
+        }),
+      });
+      if (!resp.ok) throw new Error(`pix_generate_${resp.status}`);
+      const response = await resp.json() as {
+        transactionId: string;
+        expiresAt: string;
+        pixCode?: string;
+        pixBase64?: string;
+        pixImage?: string;
+      };
+      localStorage.setItem(
+        "currentPix",
+        JSON.stringify({
+          transactionId: response.transactionId,
+          expiresAt:     response.expiresAt,
+          pixCode:       response.pixCode,
+          pixBase64:     response.pixBase64,
+          pixImage:      response.pixImage,
+          orderId:       orderData.orderId,
+        })
+      );
+      setIsRegenerating(false);
+      setLocation(`${BASE}/pix/${response.transactionId}`);
+      setTimeout(() => window.location.reload(), 100);
+    } catch {
+      setIsRegenerating(false);
+      toast.error("Erro ao gerar novo PIX. Tente novamente.");
+    }
+  }, [checkoutHref, setLocation, transactionId]);
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60);
