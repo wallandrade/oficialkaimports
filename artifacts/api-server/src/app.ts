@@ -11,6 +11,8 @@ import crypto from "crypto";
 import { db, tenantsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { readCheckoutTokenSecret } from "./lib/checkout-token-secret";
+import { edgeRateMax, forwardedClientIp, normalizeRatePath, parseEdgeMultiplier } from "./lib/rate-limit-keys";
+import { getSessionInfo } from "./routes/admin-auth";
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://ka-imports.com",
@@ -304,17 +306,20 @@ const publicReadRateRules: Record<string, RateLimitRule> = {
 const rateBuckets = new Map<string, RateBucket>();
 const readRateBuckets = new Map<string, RateBucket>();
 
-function isSensitivePublicWritePath(path: string): boolean {
+function isSensitivePublicWritePath(rawPath: string): boolean {
+  const path = normalizeRatePath(rawPath);
   if (sensitivePublicWritePaths.has(path)) return true;
   return sensitivePublicWritePathPatterns.some((pattern) => pattern.test(path));
 }
 
-function isSensitivePublicReadPath(path: string): boolean {
+function isSensitivePublicReadPath(rawPath: string): boolean {
+  const path = normalizeRatePath(rawPath);
   if (sensitivePublicReadPaths.has(path)) return true;
   return sensitivePublicReadPathPatterns.some((pattern) => pattern.test(path));
 }
 
-function resolvePublicWriteRule(path: string): RateLimitRule | undefined {
+function resolvePublicWriteRule(rawPath: string): RateLimitRule | undefined {
+  const path = normalizeRatePath(rawPath);
   const direct = publicWriteRateRules[path];
   if (direct) return direct;
   if (/^\/api\/raffles\/reservations\/[^/]+\/refresh-pix$/.test(path)) {
@@ -329,7 +334,8 @@ function resolvePublicWriteRule(path: string): RateLimitRule | undefined {
   return undefined;
 }
 
-function resolvePublicReadRule(path: string): RateLimitRule | undefined {
+function resolvePublicReadRule(rawPath: string): RateLimitRule | undefined {
+  const path = normalizeRatePath(rawPath);
   const direct = publicReadRateRules[path];
   if (direct) return direct;
   if (/^\/api\/kyc\/check-cpf\/[^/]+$/.test(path)) {
@@ -360,8 +366,64 @@ function verifyCheckoutTokenOrReject(req: express.Request, res: express.Response
 }
 
 function getIp(req: express.Request): string {
-  const xf = String(req.get("x-forwarded-for") || "").split(",")[0]?.trim();
-  return xf || req.ip || "unknown";
+  return forwardedClientIp(req.get("x-forwarded-for"), req.ip);
+}
+
+// IP que conectou no servidor (o proxy de confiança acrescenta no fim do X-Forwarded-For).
+// O cliente não consegue trocar esse valor; quem passa pela Vercel divide o IP da Vercel.
+function getEdgeIp(req: express.Request): string {
+  return req.ip || req.socket?.remoteAddress || "unknown";
+}
+
+const RL_EDGE_MULTIPLIER = parseEdgeMultiplier(process.env.RL_EDGE_MULTIPLIER);
+
+type RateLimitDecision = { limited: false } | { limited: true; retryAfterSec: number; key: "client" | "edge"; count: number; max: number };
+
+function bumpBucket(buckets: Map<string, RateBucket>, key: string, windowMs: number, max: number, now: number): { limited: boolean; bucket: RateBucket } {
+  const current = buckets.get(key);
+  if (!current || current.resetAt <= now) {
+    const fresh = { count: 1, resetAt: now + windowMs };
+    buckets.set(key, fresh);
+    return { limited: false, bucket: fresh };
+  }
+  if (current.count >= max) return { limited: true, bucket: current };
+  current.count += 1;
+  return { limited: false, bucket: current };
+}
+
+// Conta duas vezes: pelo IP informado pela loja e pelo IP que conectou de fato.
+function consumePublicRateLimit(
+  buckets: Map<string, RateBucket>,
+  req: express.Request,
+  rule: RateLimitRule,
+  now: number,
+): RateLimitDecision {
+  const path = normalizeRatePath(req.path);
+  const clientMax = rule.max;
+  const client = bumpBucket(buckets, `${path}|${getIp(req)}`, rule.windowMs, clientMax, now);
+  if (client.limited) {
+    return { limited: true, key: "client", count: client.bucket.count, max: clientMax, retryAfterSec: Math.max(1, Math.ceil((client.bucket.resetAt - now) / 1000)) };
+  }
+  const edgeMax = edgeRateMax(rule.max, RL_EDGE_MULTIPLIER);
+  if (edgeMax <= 0) return { limited: false };
+  const edge = bumpBucket(buckets, `${path}|edge|${getEdgeIp(req)}`, rule.windowMs, edgeMax, now);
+  if (edge.limited) {
+    return { limited: true, key: "edge", count: edge.bucket.count, max: edgeMax, retryAfterSec: Math.max(1, Math.ceil((edge.bucket.resetAt - now) / 1000)) };
+  }
+  return { limited: false };
+}
+
+// Só uma sessão de admin válida e dentro do prazo dispensa o token anti-robô e o limite.
+async function hasValidAdminSession(req: express.Request): Promise<boolean> {
+  if (!req.get("authorization")) return false;
+  try {
+    const session = await getSessionInfo(req);
+    if (!session) return false;
+    const expiresAt = session.expiresAt instanceof Date ? session.expiresAt.getTime() : new Date(String(session.expiresAt)).getTime();
+    return Number.isFinite(expiresAt) && expiresAt > Date.now();
+  } catch {
+    return false;
+  }
 }
 
 function cleanupExpiredRateBuckets(now: number): void {
@@ -539,35 +601,34 @@ app.use((req, res, next) => {
 });
 
 // Emergency anti-abuse limiter for public write endpoints.
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (!isSensitivePublicWritePath(req.path) || req.method !== "POST") {
     next();
     return;
   }
 
-  // Authenticated admin/customer writes do not require checkout token.
-  if (req.get("authorization")) {
+  // Admin logado (ex.: cobrança criada no painel) não precisa do token anti-robô.
+  if (await hasValidAdminSession(req)) {
     next();
     return;
   }
 
+  const path = normalizeRatePath(req.path);
+
   // Backward compatibility: allow checkout order creation from official origins
   // even if an old frontend bundle misses x-checkout-token.
-  if (req.path === "/api/orders") {
+  let skipToken = false;
+  if (path === "/api/orders") {
     const origin = req.get("origin");
     const refererOrigin = getRefererOrigin(req.get("referer"));
     const originAllowed = !origin || isOriginAllowed(origin);
     const refererAllowed = !refererOrigin || isOriginAllowed(refererOrigin);
-
-    if (originAllowed && refererAllowed) {
-      next();
-      return;
-    }
+    skipToken = originAllowed && refererAllowed && !req.get("x-checkout-token");
   }
 
-  if (!verifyCheckoutTokenOrReject(req, res)) return;
+  if (!skipToken && !verifyCheckoutTokenOrReject(req, res)) return;
 
-  const rule = resolvePublicWriteRule(req.path);
+  const rule = resolvePublicWriteRule(path);
   if (!rule || rule.max <= 0 || rule.windowMs <= 0) {
     next();
     return;
@@ -576,50 +637,41 @@ app.use((req, res, next) => {
   const now = Date.now();
   cleanupExpiredRateBuckets(now);
 
-  const ip = getIp(req);
-  const bucketKey = `${req.path}|${ip}`;
-  const current = rateBuckets.get(bucketKey);
-
-  if (!current || current.resetAt <= now) {
-    rateBuckets.set(bucketKey, { count: 1, resetAt: now + rule.windowMs });
-    next();
-    return;
-  }
-
-  if (current.count >= rule.max) {
-    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
-    res.setHeader("Retry-After", String(retryAfterSec));
+  const decision = consumePublicRateLimit(rateBuckets, req, rule, now);
+  if (decision.limited) {
+    res.setHeader("Retry-After", String(decision.retryAfterSec));
     console.warn("[SECURITY] Rate limit exceeded", {
-      path: req.path,
-      ip,
-      count: current.count,
-      max: rule.max,
-      retryAfterSec,
+      path,
+      ip: decision.key === "edge" ? getEdgeIp(req) : getIp(req),
+      key: decision.key,
+      count: decision.count,
+      max: decision.max,
+      retryAfterSec: decision.retryAfterSec,
       ua: req.get("user-agent"),
     });
     res.status(429).json({
       error: "RATE_LIMITED",
       message: "Muitas tentativas. Tente novamente em instantes.",
-      retryAfterSec,
+      retryAfterSec: decision.retryAfterSec,
     });
     return;
   }
 
-  current.count += 1;
   next();
 });
 
 // Protection for sensitive public read endpoints that expose customer-linked records.
 app.use((req, res, next) => {
-  const isRaffleLookupPost = req.method === "POST" && req.path === "/api/raffles/reservations/lookup";
-  if ((req.method !== "GET" && !isRaffleLookupPost) || !isSensitivePublicReadPath(req.path)) {
+  const path = normalizeRatePath(req.path);
+  const isRaffleLookupPost = req.method === "POST" && path === "/api/raffles/reservations/lookup";
+  if ((req.method !== "GET" && !isRaffleLookupPost) || !isSensitivePublicReadPath(path)) {
     next();
     return;
   }
 
   if (!verifyCheckoutTokenOrReject(req, res)) return;
 
-  const rule = resolvePublicReadRule(req.path);
+  const rule = resolvePublicReadRule(path);
   if (!rule || rule.max <= 0 || rule.windowMs <= 0) {
     next();
     return;
@@ -631,28 +683,20 @@ app.use((req, res, next) => {
     if (bucket.resetAt <= now) readRateBuckets.delete(key);
   }
 
-  const ip = getIp(req);
-  const bucketKey = `${req.path}|${ip}`;
-  const current = readRateBuckets.get(bucketKey);
-
-  if (!current || current.resetAt <= now) {
-    readRateBuckets.set(bucketKey, { count: 1, resetAt: now + rule.windowMs });
-    next();
-    return;
-  }
-
-  if (current.count >= rule.max) {
-    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
-    res.setHeader("Retry-After", String(retryAfterSec));
+  const decision = consumePublicRateLimit(readRateBuckets, req, rule, now);
+  if (decision.limited) {
+    res.setHeader("Retry-After", String(decision.retryAfterSec));
+    if (decision.key === "edge") {
+      console.warn("[SECURITY] Read rate limit exceeded", { path, key: decision.key, count: decision.count, max: decision.max });
+    }
     res.status(429).json({
       error: "RATE_LIMITED",
       message: "Muitas tentativas. Tente novamente em instantes.",
-      retryAfterSec,
+      retryAfterSec: decision.retryAfterSec,
     });
     return;
   }
 
-  current.count += 1;
   next();
 });
 
