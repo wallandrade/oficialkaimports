@@ -508,11 +508,11 @@ router.post("/webhook/envioecom", async (req, res) => {
       res.status(200).json({ ok: true, ignored: true });
       return;
     }
-    const result = await applyEnvioEcomWebhook(body);
-    res.status(200).json({ ok: true, matched: result.matched, orderId: result.orderId || null });
+    await applyEnvioEcomWebhook(body);
+    res.status(200).json({ ok: true });
   } catch (err) {
     console.error("[WEBHOOK_ENVIOECOM] Error:", err);
-    res.status(200).json({ ok: true, matched: false });
+    res.status(200).json({ ok: true });
   }
 });
 
