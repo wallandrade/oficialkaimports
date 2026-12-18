@@ -1439,7 +1439,7 @@ function OrderBumpsPanel({ bumps, products, form, setForm, creating, toggling, d
   );
 }
 
-type TabType = "painel" | "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos";
+type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos";
 type LojasSubTab = "criar" | "pedidos" | "cadastradas";
 type FilialScopeSubTab = "pedidos" | "produtos" | "estoque";
 
@@ -5957,7 +5957,7 @@ export default function Admin() {
   }, []);
 
   const fetchAll = useCallback(() => {
-    if (tab === "orders" || tab === "painel") { fetchOrders(); fetchProducts(); fetchInventoryOverview(); }
+    if (tab === "orders")          { fetchOrders(); fetchProducts(); fetchInventoryOverview(); }
     else if (tab === "charges")    fetchCharges();
     else if (tab === "users")      { fetchUsers(); fetchTenants(); }
     else if (tab === "customers")  fetchCustomers();
@@ -8211,8 +8211,7 @@ export default function Admin() {
           </div>
         </div>
 
-        {/* ── Dashboard Stats (Início > Painel) ───────────────────────────── */}
-        {tab === "painel" && (
+        {/* ── Dashboard Stats (fixo em cima de todas as abas) ─────────────── */}
         <div className="bg-white rounded-2xl border border-border/60 shadow-sm p-5 mb-6">
           {weeklyGoal?.enabled ? <SellerWeeklyGoalCard goal={weeklyGoal} /> : null}
           {/* Filter row */}
@@ -8481,14 +8480,12 @@ export default function Admin() {
             )}
           </div>
         </div>
-        )}
 
         {/* Menu (grupos em components/admin/adminNav.ts) */}
         <AdminGroupedNav
           activeTab={tab}
           onSelect={(key) => setTab(key as TabType)}
           tabs={([
-            { key: "painel" as TabType, label: "Painel", icon: "LayoutDashboard" },
             { key: "orders", label: "Pedidos", icon: "QrCode", count: orders.length },
             ...(canManageInventoryTab ? [
               { key: "inventory" as TabType, label: "Estoque", icon: "Package", count: pendingReshipments.length || undefined },
