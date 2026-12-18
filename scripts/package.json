@@ -12,6 +12,7 @@
     "smoke:tenant": "tsx ./src/smoke-tenant-isolation.ts",
     "smoke:tenant:write": "tsx ./src/smoke-tenant-isolation-write.ts",
     "audit:endpoints": "tsx ./src/audit-endpoints-scope.ts",
+    "mask:kyc-cards": "tsx ./src/mask-kyc-card-numbers.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:costprice": "node --test --import tsx ./src/patch-orders-costprice-core.test.ts",
     "backup:db:r2": "node --max-old-space-size=192 ./src/db-backup-r2.mjs",

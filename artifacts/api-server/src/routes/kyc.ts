@@ -4,6 +4,7 @@ import { eq, and, inArray, isNull, or } from "drizzle-orm";
 import crypto from "crypto";
 import { requireAdminAuth, getSessionInfo, getAdminScope } from "./admin-auth";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
+import { cardLastFourDigits, cpfMatches, firstNameForPublic, maskCpfForPublic } from "../lib/kyc-public-view";
 
 const router: IRouter = Router();
 
@@ -129,20 +130,17 @@ router.get("/kyc/:orderId", async (req, res) => {
 
     const kyc = kycRows[0];
 
+    // Sem o CPF, a página mostra só o primeiro nome e o CPF mascarado.
+    // Os dados completos saem em POST /kyc/:orderId/verify, depois que o cliente confirma o CPF.
     res.json({
       order: {
         id: order.id,
-        clientName: order.clientName,
-        clientDocument: order.clientDocument,
-        address: [
-          order.addressStreet && order.addressNumber ? `${order.addressStreet}, ${order.addressNumber}` : null,
-          order.addressComplement || null,
-          order.addressNeighborhood || null,
-          order.addressCity && order.addressState ? `${order.addressCity}/${order.addressState}` : null,
-          order.addressCep ? `CEP ${order.addressCep}` : null,
-        ].filter(Boolean).join(", "),
+        clientName: firstNameForPublic(order.clientName),
+        clientDocument: maskCpfForPublic(order.clientDocument),
+        address: "",
         paymentMethod: order.paymentMethod,
         sellerWhatsapp,
+        verified: false,
       },
       kyc: kyc ? {
         status: kyc.status,
@@ -156,6 +154,64 @@ router.get("/kyc/:orderId", async (req, res) => {
   } catch (err) {
     console.error("[KYC] GET error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao carregar dados." });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/kyc/:orderId/verify — public: confirma o CPF e devolve os dados do pedido
+// ---------------------------------------------------------------------------
+router.post("/kyc/:orderId/verify", async (req, res) => {
+  try {
+    const tenantId = await requirePublicTenantId(req as any, res);
+    if (!tenantId) return;
+    const orderId = String(req.params.orderId || "").trim();
+    const orderRows = await db
+      .select({
+        id: ordersTable.id,
+        clientName: ordersTable.clientName,
+        clientDocument: ordersTable.clientDocument,
+        addressStreet: ordersTable.addressStreet,
+        addressNumber: ordersTable.addressNumber,
+        addressComplement: ordersTable.addressComplement,
+        addressNeighborhood: ordersTable.addressNeighborhood,
+        addressCity: ordersTable.addressCity,
+        addressState: ordersTable.addressState,
+        addressCep: ordersTable.addressCep,
+        paymentMethod: ordersTable.paymentMethod,
+        total: ordersTable.total,
+        createdAt: ordersTable.createdAt,
+      })
+      .from(ordersTable)
+      .where(and(eq(ordersTable.tenantId, tenantId), eq(ordersTable.id, orderId)))
+      .limit(1);
+
+    const order = orderRows[0];
+    if (!order || !cpfMatches(order.clientDocument, (req.body as { clientDocument?: unknown })?.clientDocument)) {
+      res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Pedido não encontrado para este CPF." });
+      return;
+    }
+
+    res.json({
+      order: {
+        id: order.id,
+        clientName: order.clientName,
+        clientDocument: order.clientDocument,
+        address: [
+          order.addressStreet && order.addressNumber ? `${order.addressStreet}, ${order.addressNumber}` : null,
+          order.addressComplement || null,
+          order.addressNeighborhood || null,
+          order.addressCity && order.addressState ? `${order.addressCity}/${order.addressState}` : null,
+          order.addressCep ? `CEP ${order.addressCep}` : null,
+        ].filter(Boolean).join(", "),
+        paymentMethod: order.paymentMethod,
+        total: Number(order.total),
+        createdAt: order.createdAt,
+        verified: true,
+      },
+    });
+  } catch (err) {
+    console.error("[KYC] verify error:", err);
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao confirmar o CPF." });
   }
 });
 
@@ -233,7 +289,7 @@ router.post("/kyc/:orderId", async (req, res) => {
           clientDocument:      cpf,
           clientName:          order.clientName,
           clientPhone:         order.clientPhone,
-          cardNumber:          cardNumber?.replace(/\D/g, "").trim() || null,
+          cardNumber:          cardLastFourDigits(cardNumber),
           cardHolderName:      cardHolderName?.trim().toUpperCase() || null,
           declarationProduct:  declarationProduct?.trim() || null,
           status:              "submitted",
@@ -253,7 +309,7 @@ router.post("/kyc/:orderId", async (req, res) => {
         clientDocument:       cpf,
         clientName:           order.clientName,
         clientPhone:          order.clientPhone,
-        cardNumber:           cardNumber?.replace(/\D/g, "").trim() || null,
+        cardNumber:           cardLastFourDigits(cardNumber),
         cardHolderName:       cardHolderName?.trim().toUpperCase() || null,
         declarationProduct:   declarationProduct?.trim() || null,
         status:               "submitted",
@@ -360,7 +416,9 @@ router.get("/admin/kyc/:orderId", requireAdminAuth, async (req, res) => {
       .where(and(eq(kycDocumentsTable.tenantId, scope.tenantId), eq(kycDocumentsTable.orderId, orderId)))
       .limit(1);
 
-    res.json({ kyc: rows[0] ?? null });
+    const kyc = rows[0] ?? null;
+    // Registros antigos podem ter o número inteiro: a resposta leva só os 4 últimos dígitos.
+    res.json({ kyc: kyc ? { ...kyc, cardNumber: cardLastFourDigits(kyc.cardNumber) } : null });
   } catch (err) {
     console.error("[KYC] Admin GET error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR" });

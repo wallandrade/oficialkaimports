@@ -164,6 +164,7 @@ const sensitivePublicWritePaths = new Set([
 const sensitivePublicWritePathPatterns = [
   /^\/api\/raffles\/reservations\/[^/]+\/refresh-pix$/,
   /^\/api\/kyc\/[^/]+$/,
+  /^\/api\/kyc\/[^/]+\/verify$/,
 ];
 
 const sensitivePublicReadPaths = new Set([
@@ -279,6 +280,10 @@ const publicWriteRateRules: Record<string, RateLimitRule> = {
     windowMs: Number(process.env.RL_PUBLIC_KYC_SUBMIT_WINDOW_MS || 10 * 60 * 1000),
     max: Number(process.env.RL_PUBLIC_KYC_SUBMIT_MAX || 12),
   },
+  "/api/kyc/:orderId/verify": {
+    windowMs: Number(process.env.RL_PUBLIC_KYC_VERIFY_WINDOW_MS || 10 * 60 * 1000),
+    max: Number(process.env.RL_PUBLIC_KYC_VERIFY_MAX || 10),
+  },
 };
 
 const publicReadRateRules: Record<string, RateLimitRule> = {
@@ -317,6 +322,9 @@ function resolvePublicWriteRule(path: string): RateLimitRule | undefined {
   }
   if (/^\/api\/kyc\/[^/]+$/.test(path)) {
     return publicWriteRateRules["/api/kyc/:orderId"];
+  }
+  if (/^\/api\/kyc\/[^/]+\/verify$/.test(path)) {
+    return publicWriteRateRules["/api/kyc/:orderId/verify"];
   }
   return undefined;
 }
