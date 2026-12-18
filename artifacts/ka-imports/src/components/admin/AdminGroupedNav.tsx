@@ -43,7 +43,7 @@ export function AdminGroupedNav({ tabs, activeTab, onSelect }: AdminGroupedNavPr
           );
         })}
       </div>
-      {activeGroup.items.length > 1 || activeGroup.id !== "inicio" ? (
+      {activeGroup.items.length > 0 ? (
         <div role="tablist" aria-label={activeGroup.label} className="flex gap-0 overflow-x-auto">
           {activeGroup.items.map(({ key, label, icon, count }) => (
             <button

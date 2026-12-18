@@ -11,9 +11,8 @@ test("grupos sem abas visíveis somem e a ordem segue o arquivo", () => {
   const groups = groupAdminTabs([
     { key: "webhook", label: "Webhook", icon: "Link" },
     { key: "orders", label: "Pedidos", icon: "QrCode" },
-    { key: "painel", label: "Painel", icon: "LayoutDashboard" },
   ]);
-  assert.deepEqual(groups.map((g) => g.id), ["inicio", "vendas", "financeiro"]);
+  assert.deepEqual(groups.map((g) => g.id), ["vendas", "financeiro"]);
   assert.equal(findAdminNavGroup(groups, "orders")?.id, "vendas");
 });
 

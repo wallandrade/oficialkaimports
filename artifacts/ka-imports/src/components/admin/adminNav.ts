@@ -6,7 +6,6 @@
 // sem nenhuma aba visível para o usuário simplesmente não aparece.
 
 export type AdminNavGroupId =
-  | "inicio"
   | "vendas"
   | "catalogo"
   | "envios"
@@ -25,7 +24,6 @@ export interface AdminNavGroup {
 }
 
 export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
-  { id: "inicio", label: "Início", icon: "LayoutDashboard", items: ["painel"] },
   { id: "vendas", label: "Vendas", icon: "QrCode", items: ["orders", "checkout", "seguro"] },
   { id: "catalogo", label: "Catálogo e estoque", icon: "Package", items: ["products", "inventory", "supplierPurchases"] },
   { id: "envios", label: "Envios", icon: "Truck", items: ["fretes", "envioecom", "listaNegra"] },
