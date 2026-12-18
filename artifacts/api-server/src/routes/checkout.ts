@@ -18,6 +18,8 @@ import { sendOutboundWebhook } from "../lib/outbound-webhook";
 import { scheduleOrderPaidWhatsapp } from "../lib/whatsapp-n8n";
 import { lookupIpGeo } from "../lib/ip-geo";
 import { parseFreeShippingMinSubtotalSetting, pickFreeShippingMinSubtotal, resolveShippingCostWithFreeThreshold } from "../lib/free-shipping";
+import { MOTOBOY_NOT_AVAILABLE_MESSAGE, SHIPPING_CHANGED_MESSAGE, shippingCostMatches } from "../lib/checkout-shipping-price";
+import { resolveCheckoutShippingBaseCost } from "../lib/checkout-shipping-resolve";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { reserveNextOrderNumber } from "../lib/order-number";
@@ -505,17 +507,36 @@ router.post("/checkout/pix", async (req, res) => {
     }
 
     const computedSubtotal = orderProducts.reduce((acc, p) => acc + (Number(p.quantity) || 0) * (Number(p.price) || 0), 0);
-    const shippingBaseCost = Math.max(0, Number(shippingCost) || 0);
+    const resolvedShipping = await resolveCheckoutShippingBaseCost({
+      tenantId,
+      shippingOptionId: req.body?.shippingOptionId,
+      shippingType,
+      clientShippingCost: shippingCost,
+      address: req.body?.address,
+    });
+    if (!resolvedShipping.ok) {
+      if (resolvedShipping.reason === "MOTOBOY_NOT_AVAILABLE") {
+        res.status(400).json({ error: "MOTOBOY_NOT_AVAILABLE", message: MOTOBOY_NOT_AVAILABLE_MESSAGE });
+      } else {
+        res.status(409).json({ error: "SHIPPING_CHANGED", message: SHIPPING_CHANGED_MESSAGE });
+      }
+      return;
+    }
+    const shippingBaseCost = resolvedShipping.baseCost;
     const freeShippingMinSubtotal = await getFreeShippingMinSubtotal(
       tenantId,
       shippingType,
-      motoboySchedule?.neighborhoodId,
+      resolvedShipping.motoboyAreaId ?? motoboySchedule?.neighborhoodId,
     );
     const computedShippingCost = resolveShippingCostWithFreeThreshold({
       subtotal: computedSubtotal,
       shippingBaseCost,
       freeShippingMinSubtotal,
     });
+    if (!shippingCostMatches(shippingCost, computedShippingCost)) {
+      res.status(409).json({ error: "SHIPPING_CHANGED", message: SHIPPING_CHANGED_MESSAGE, shippingCost: computedShippingCost });
+      return;
+    }
     const couponOrderValue = computedSubtotal + computedShippingCost;
 
     let normalizedCouponCode: string | null = null;
