@@ -40,6 +40,21 @@ function getExtensionFromMimeType(mimeType: string): string {
   }
 }
 
+/**
+ * Etiquetas têm nome, endereço e CPF do cliente e ficam no bucket de mídia,
+ * que é público: quem tiver o link abre. O nome do arquivo passa a ser só
+ * 128 bits aleatórios (sem id do pedido nem horário), para o link não dar
+ * pista de nada e não poder ser adivinhado. O orderId recebido pelas funções
+ * de upload continua aceito, mas não vai mais para o link.
+ */
+export function shipmentLabelObjectKey(extension: string): string {
+  const ext = String(extension || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+  return `tracking-labels/${crypto.randomBytes(16).toString("hex")}.${ext}`;
+}
+
+/** Sem cache compartilhado (CDN, proxy) para etiquetas. */
+export const SHIPMENT_LABEL_CACHE_CONTROL = "private, no-store";
+
 export function isR2Configured(): boolean {
   return !!(R2_ACCOUNT_ID && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY && R2_BUCKET_NAME && R2_PUBLIC_BASE_URL);
 }
@@ -95,15 +110,14 @@ export async function uploadOrderTrackingLabelToR2(input: { dataUrl: string; ord
   const client = getR2Client();
   const { buffer, mimeType } = parseImageDataUrl(input.dataUrl);
   const extension = getExtensionFromMimeType(mimeType);
-  const orderPrefix = String(input.orderId || "unassigned").trim() || "unassigned";
-  const objectKey = `tracking-labels/${orderPrefix}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${extension}`;
+  const objectKey = shipmentLabelObjectKey(extension);
 
   await client.send(new PutObjectCommand({
     Bucket: R2_BUCKET_NAME,
     Key: objectKey,
     Body: buffer,
     ContentType: mimeType,
-    CacheControl: "public, max-age=31536000, immutable",
+    CacheControl: SHIPMENT_LABEL_CACHE_CONTROL,
   }));
 
   return `${R2_PUBLIC_BASE_URL}/${objectKey}`;
@@ -117,8 +131,7 @@ export async function uploadShipmentLabelPdfToR2(input: {
   downloadFilename?: string | null;
 }): Promise<string> {
   const client = getR2Client();
-  const orderPrefix = String(input.orderId || "unassigned").trim() || "unassigned";
-  const objectKey = `tracking-labels/${orderPrefix}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.pdf`;
+  const objectKey = shipmentLabelObjectKey("pdf");
   const downloadFilename = String(input.downloadFilename || "").trim();
 
   await client.send(new PutObjectCommand({
@@ -126,7 +139,7 @@ export async function uploadShipmentLabelPdfToR2(input: {
     Key: objectKey,
     Body: input.buffer,
     ContentType: "application/pdf",
-    CacheControl: "public, max-age=31536000, immutable",
+    CacheControl: SHIPMENT_LABEL_CACHE_CONTROL,
     ...(downloadFilename ? { ContentDisposition: inlinePdfContentDisposition(downloadFilename) } : {}),
   }));
 
