@@ -22,6 +22,7 @@ type SupportOrderItem = {
 
 type SupportOrder = {
   id: string;
+  orderNumber?: number | null;
   clientName: string;
   total: number;
   status: string;
@@ -370,7 +371,7 @@ export default function Support() {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <p className="text-sm font-semibold text-slate-900">Pedido {order.id.slice(0, 8)}</p>
+                              <p className="text-sm font-semibold text-slate-900">{order.orderNumber ? `Pedido #${order.orderNumber}` : `Pedido de ${formatDateBR(order.createdAt)}`}</p>
                               <p className="text-xs text-slate-500">{formatDateBR(order.createdAt)} - {order.clientName}</p>
                             </div>
                             <span className="text-xs font-semibold rounded-full bg-slate-100 px-2 py-1 text-slate-700">

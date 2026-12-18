@@ -670,6 +670,23 @@ export default function Checkout() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // O servidor recalcula o frete. Quando ele recusa o valor, recarrega as opções para o cliente rever.
+  const reloadShippingOptions = useCallback(async () => {
+    try {
+      const response = await fetch(`${BASE}/api/shipping-options`, { cache: "no-store" });
+      const data = await response.json() as { options?: ShippingOption[] };
+      const opts = data.options ?? [];
+      setShippingOptions(opts);
+      setSelectedShippingId((current) => {
+        if (current?.startsWith("motoboy_")) return current;
+        if (current && opts.some((opt) => opt.id === current)) return current;
+        return opts[0]?.id ?? null;
+      });
+    } catch {
+      // Sem rede: o cliente continua com as opções que já tinha.
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     fetch(`${BASE}/api/shipping-logistics/forecast`, { signal: controller.signal, cache: "no-store" })
@@ -1395,6 +1412,7 @@ export default function Checkout() {
           address: addressPayload,
           products: productsPayload,
           shippingType:    selectedShipping?.name ?? "Frete",
+          shippingOptionId: selectedShipping?.id,
           includeInsurance: insuranceSnapshot.includeInsurance,
           insurancePlan: insuranceSnapshot.plan === "none" ? undefined : insuranceSnapshot.plan,
           useStoreCredit,
@@ -1440,6 +1458,7 @@ export default function Checkout() {
           if (synced) toast.info("Revise os novos valores e finalize novamente.");
           return;
         }
+        if (result.error === "SHIPPING_CHANGED") void reloadShippingOptions();
         toast.error(result.message || "Erro ao gerar pagamento PIX. Verifique os dados e tente novamente.");
         return;
       }
@@ -1651,6 +1670,7 @@ export default function Checkout() {
         },
         products: productsPayload,
         shippingType: selectedShipping?.name ?? "Frete",
+        shippingOptionId: selectedShipping?.id,
         includeInsurance: insuranceSnapshot.includeInsurance,
         insurancePlan: insuranceSnapshot.plan === "none" ? undefined : insuranceSnapshot.plan,
         useStoreCredit,
@@ -1760,6 +1780,7 @@ export default function Checkout() {
         if (synced) toast.info("Revise os novos valores e tente novamente.");
         return;
       }
+      if (apiError?.data?.error === "SHIPPING_CHANGED") void reloadShippingOptions();
       toast.error(apiError?.data?.message || "Erro ao registrar pedido via WhatsApp. Tente novamente.");
     }
   }
@@ -1808,6 +1829,7 @@ export default function Checkout() {
         },
         products: cardProductsPayload,
         shippingType: selectedShipping?.name ?? "Frete",
+        shippingOptionId: selectedShipping?.id,
         includeInsurance: insuranceSnapshot.includeInsurance,
         insurancePlan: insuranceSnapshot.plan === "none" ? undefined : insuranceSnapshot.plan,
         useStoreCredit,
@@ -1885,6 +1907,7 @@ export default function Checkout() {
         if (synced) toast.info("Revise os novos valores e tente novamente.");
         return;
       }
+      if (apiError?.data?.error === "SHIPPING_CHANGED") void reloadShippingOptions();
       toast.error(apiError?.data?.message || "Erro ao registrar pedido. Tente novamente.");
     }
   }

@@ -17,6 +17,9 @@ interface OrderInfo {
   address: string;
   paymentMethod: string;
   sellerWhatsapp: string | null;
+  verified?: boolean;
+  total?: number;
+  createdAt?: string;
 }
 
 interface KycStatus {
@@ -389,10 +392,35 @@ export default function KYCSubmit() {
   const [cardHolderName, setCardHolderName] = useState("");
   const [declarationProduct, setDeclarationProduct] = useState("");
 
+  // Só os 4 últimos dígitos do cartão: o número inteiro nunca sai do aparelho do cliente.
   const handleCardNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value.replace(/\D/g, "");
-    val = val.replace(/(\d{4})/g, "$1 ").trim();
-    setCardNumber(val.slice(0, 19));
+    setCardNumber(e.target.value.replace(/\D/g, "").slice(0, 4));
+  };
+
+  // A página só mostra os dados completos do pedido depois que o cliente confirma o CPF.
+  const [verifiedCpf, setVerifiedCpf] = useState("");
+  const [cpfInput, setCpfInput] = useState("");
+  const [verifyingCpf, setVerifyingCpf] = useState(false);
+
+  const handleVerifyCpf = async () => {
+    const digits = cpfInput.replace(/\D/g, "");
+    if (digits.length !== 11) { toast.error("Digite o CPF usado na compra."); return; }
+    setVerifyingCpf(true);
+    try {
+      const res = await fetch(`${BASE}/api/kyc/${orderId}/verify`, {
+        method: "POST",
+        headers: await getCheckoutSecurityHeaders(),
+        body: JSON.stringify({ clientDocument: digits }),
+      });
+      const data = await res.json() as { order?: Partial<OrderInfo>; message?: string };
+      if (!res.ok || !data.order) { toast.error(data.message || "Não encontramos o pedido com esse CPF."); return; }
+      setOrder((current) => current ? { ...current, ...data.order } : current);
+      setVerifiedCpf(digits);
+    } catch {
+      toast.error("Erro de conexão. Tente novamente.");
+    } finally {
+      setVerifyingCpf(false);
+    }
   };
 
   useEffect(() => {
@@ -419,7 +447,8 @@ export default function KYCSubmit() {
   const handleSubmit = async () => {
     if (!selfieUrl) { toast.error("Envie a selfie com o RG."); setStep("selfie"); return; }
     if (!rgFrontUrl) { toast.error("Envie a foto da frente do RG."); setStep("rg_front"); return; }
-    if (!cardNumber || cardNumber.replace(/\D/g, "").length < 13) { toast.error("Preencha o número do cartão corretamente."); setStep("declaration"); return; }
+    if (!verifiedCpf) { toast.error("Confirme o CPF usado na compra."); return; }
+    if (cardNumber.replace(/\D/g, "").length !== 4) { toast.error("Preencha os 4 últimos dígitos do cartão."); setStep("declaration"); return; }
     if (!cardHolderName.trim()) { toast.error("Preencha o nome impresso no cartão."); setStep("declaration"); return; }
     if (!declarationProduct.trim()) { toast.error("Preencha o nome do produto/serviço declarado."); setStep("declaration"); return; }
     if (!signature || !signatureHasDrawn.current) { toast.error("Assine a declaração antes de continuar."); setStep("declaration"); return; }
@@ -435,7 +464,7 @@ export default function KYCSubmit() {
           cardNumber,
           cardHolderName,
           declarationProduct,
-          clientDocument: order?.clientDocument,
+          clientDocument: verifiedCpf,
         }),
       });
       const data = await res.json() as { ok?: boolean; message?: string };
@@ -541,6 +570,26 @@ export default function KYCSubmit() {
               Falar com a Vendedora no WhatsApp
             </button>
           </div>
+        ) : !verifiedCpf ? (
+          <div className="space-y-4 rounded-xl border border-border p-5">
+            <p className="font-semibold text-sm">Confirme o CPF usado na compra</p>
+            <p className="text-muted-foreground text-sm">
+              Para proteger seus dados, mostramos o pedido completo só depois que você confirmar o CPF ({order.clientDocument}).
+            </p>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              className="w-full text-sm p-2 rounded-lg border border-border bg-white focus:outline-none focus:ring-2 focus:ring-primary/40"
+              placeholder="000.000.000-00"
+              value={cpfInput}
+              onChange={(e) => setCpfInput(e.target.value.replace(/[^\d.-]/g, "").slice(0, 14))}
+              onKeyDown={(e) => { if (e.key === "Enter") void handleVerifyCpf(); }}
+            />
+            <Button className="w-full" disabled={verifyingCpf} onClick={() => void handleVerifyCpf()}>
+              {verifyingCpf ? <Loader2 className="w-4 h-4 animate-spin" /> : "Continuar"}
+            </Button>
+          </div>
         ) : (
           <>
             {/* Rejection notice — show when the previous KYC was rejected, allow re-send */}
@@ -639,9 +688,9 @@ export default function KYCSubmit() {
                         </thead>
                         <tbody>
                           <tr>
-                            <td className="border-r border-border p-2">{new Date(order.createdAt).toLocaleDateString("pt-BR")}</td>
-                            <td className="border-r border-border p-2">{Number(order.total).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
-                            <td className="border-r border-border p-2">{cardNumber.length >= 19 ? cardNumber.slice(-4) : "****"}</td>
+                            <td className="border-r border-border p-2">{order.createdAt ? new Date(order.createdAt).toLocaleDateString("pt-BR") : "---"}</td>
+                            <td className="border-r border-border p-2">{order.total != null ? Number(order.total).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "---"}</td>
+                            <td className="border-r border-border p-2">{cardNumber.length === 4 ? cardNumber : "****"}</td>
                             <td className="p-2 font-medium">{declarationProduct || "---"}</td>
                           </tr>
                         </tbody>
@@ -661,11 +710,13 @@ export default function KYCSubmit() {
                       
                       <div className="space-y-4">
                         <div>
-                          <label className="text-xs font-semibold text-amber-900 mb-1 block">Número do Cartão Utilizado</label>
+                          <label className="text-xs font-semibold text-amber-900 mb-1 block">4 últimos dígitos do cartão utilizado</label>
                           <input 
                             type="text" 
+                            inputMode="numeric"
+                            autoComplete="off"
                             className="w-full text-sm p-2 rounded-lg border border-amber-300 bg-white placeholder:text-amber-900/40 text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-500/50" 
-                            placeholder="XXXX XXXX XXXX XXXX"
+                            placeholder="1234"
                             value={cardNumber}
                             onChange={handleCardNumberChange}
                           />

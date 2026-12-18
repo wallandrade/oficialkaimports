@@ -400,26 +400,34 @@ async function softRefreshPackagesWithFallback(tenantId: string, order: typeof o
   if (!isSplitShipments(packages)) return null;
   let current = order;
   for (const pkg of packages) {
-    const bound = orderBoundFromPackage(current, pkg);
-    if (!bound.envioecomShipmentId && !isUsableLabelBarcode(bound.envioecomBarcode)) continue;
-    const ordered = orderEnvioEcomAccountsForFallback(await listEnvioEcomAccounts(tenantId), bound.envioecomAccountId);
-    for (const account of ordered) {
-      try {
-        const details = await resolveLiveShipmentRefs(createEnvioEcomClientForAccount(tenantId, account), bound, {});
-        if (!details) continue;
-        const persisted = await persistEnvioEcomPackage(current, pkg, {
-          ...parseShipmentDetails(details),
-          accountId: account.accountId,
-        });
-        current = persisted.order;
-        break;
-      } catch (err) {
-        if (isFallbackMiss(err)) continue;
-        throw err;
-      }
-    }
+    current = await softRefreshOnePackageWithFallback(tenantId, current, pkg);
   }
   return current;
+}
+
+async function softRefreshOnePackageWithFallback(
+  tenantId: string,
+  order: typeof ordersTable.$inferSelect,
+  pkg: Parameters<typeof persistEnvioEcomPackage>[1],
+) {
+  const bound = orderBoundFromPackage(order, pkg);
+  if (!bound.envioecomShipmentId && !isUsableLabelBarcode(bound.envioecomBarcode)) return order;
+  const ordered = orderEnvioEcomAccountsForFallback(await listEnvioEcomAccounts(tenantId), bound.envioecomAccountId);
+  for (const account of ordered) {
+    try {
+      const details = await resolveLiveShipmentRefs(createEnvioEcomClientForAccount(tenantId, account), bound, {});
+      if (!details) continue;
+      const persisted = await persistEnvioEcomPackage(order, pkg, {
+        ...parseShipmentDetails(details),
+        accountId: account.accountId,
+      });
+      return persisted.order;
+    } catch (err) {
+      if (isFallbackMiss(err)) continue;
+      throw err;
+    }
+  }
+  return order;
 }
 
 async function softRefreshOrderWithFallback(tenantId: string, order: typeof ordersTable.$inferSelect) {
@@ -2167,6 +2175,23 @@ function asWebhookRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+const ENVIOECOM_WEBHOOK_REFRESH_COOLDOWN_MS = 60_000;
+const envioEcomWebhookLastRefresh = new Map<string, number>();
+
+function shouldRefreshOrderFromWebhook(orderId: string, now = Date.now()): boolean {
+  for (const [id, at] of envioEcomWebhookLastRefresh) {
+    if (now - at > ENVIOECOM_WEBHOOK_REFRESH_COOLDOWN_MS) envioEcomWebhookLastRefresh.delete(id);
+  }
+  const last = envioEcomWebhookLastRefresh.get(orderId);
+  if (last != null && now - last < ENVIOECOM_WEBHOOK_REFRESH_COOLDOWN_MS) return false;
+  envioEcomWebhookLastRefresh.set(orderId, now);
+  return true;
+}
+
+/**
+ * O aviso da EnvioEcom só diz qual envio mudou. O status gravado vem sempre da
+ * consulta à própria API da EnvioEcom, com as credenciais da loja.
+ */
 export async function applyEnvioEcomWebhook(body: Record<string, unknown>): Promise<{ matched: boolean; orderId?: string }> {
   const nested = { ...asWebhookRecord(body.shipment), ...asWebhookRecord(body.data) };
   const merged = { ...body, ...nested };
@@ -2179,28 +2204,20 @@ export async function applyEnvioEcomWebhook(body: Record<string, unknown>): Prom
     externalOrderNumber,
     shipmentId: Number.isFinite(shipmentId) && shipmentId > 0 ? shipmentId : null,
   };
-  const webhookPatch = {
-    shipmentId: Number.isFinite(shipmentId) && shipmentId > 0 ? shipmentId : null,
-    barcode,
-    trackingKey: patch.trackingKey || String(merged.tracking_key || "").trim() || null,
-    deliveryMode: patch.deliveryMode || String(merged.delivery_mode || "").trim() || null,
-    status: patch.status || String(merged.status || merged.situacao || "").trim() || null,
-    freightCost: patch.freightCost ?? (merged.freight_cost != null ? String(merged.freight_cost) : null),
-    externalOrderNumber,
-    description: String(merged.description || "").trim() || null,
-    history: patch.history,
-  };
 
   const packaged = await findPackageForEnvioEcomWebhook(lookup);
-  if (packaged) {
-    await persistEnvioEcomPackage(packaged.order, packaged.pkg, webhookPatch);
-    return { matched: true, orderId: packaged.order.id };
+  let order = packaged?.order ?? null;
+  if (!order) {
+    const found = await findOrderForEnvioEcomWebhook(lookup);
+    if (found && shipmentEventMatchesOrder(found, lookup)) order = found;
   }
+  if (!order) return { matched: false };
 
-  const order = await findOrderForEnvioEcomWebhook(lookup);
-  if (!order || !shipmentEventMatchesOrder(order, lookup)) return { matched: false };
-
-  await persistEnvioEcomShipment(order, webhookPatch);
+  if (shouldRefreshOrderFromWebhook(packaged ? `${order.id}:${packaged.pkg.id}` : order.id)) {
+    const tenantId = String(order.tenantId || "").trim() || "tenant_loja1";
+    if (packaged) await softRefreshOnePackageWithFallback(tenantId, order, packaged.pkg);
+    else await softRefreshOrderWithFallback(tenantId, order);
+  }
   return { matched: true, orderId: order.id };
 }
 
