@@ -7,6 +7,8 @@ import { broadcastNotification } from "./notifications";
 import { createOrRefreshReshipment } from "../lib/reshipments";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
 import { reserveNextOrderNumber } from "../lib/order-number";
+import { readCheckoutTokenSecret } from "../lib/checkout-token-secret";
+import { buildSupportOrderRef, isSupportOrderRef, supportOrderRefMatches } from "../lib/support-order-ref";
 import {
   evaluateCanReship,
   evaluateOpenInsuranceClaim,
@@ -263,6 +265,7 @@ router.post("/support/orders-by-cpf", async (req, res) => {
     const rows = await db
       .select({
         id: ordersTable.id,
+        orderNumber: ordersTable.orderNumber,
         clientName: ordersTable.clientName,
         total: ordersTable.total,
         status: ordersTable.status,
@@ -301,8 +304,12 @@ router.post("/support/orders-by-cpf", async (req, res) => {
       }
     }
 
+    // O id real do pedido não sai na busca pública: o cliente recebe uma referência
+    // que só abre chamado junto com o mesmo CPF.
+    const refSecret = readCheckoutTokenSecret();
     const orders = rows.map((row, index) => ({
-      id: row.id,
+      id: buildSupportOrderRef(refSecret, { tenantId, orderId: row.id, cpf }),
+      orderNumber: row.orderNumber ?? null,
       clientName: maskName(row.clientName),
       total: Number(row.total),
       status: row.status,
@@ -337,7 +344,8 @@ router.post("/support/tickets", async (req, res) => {
     const tenantId = await requirePublicTenantId(req as any, res);
     if (!tenantId) return;
     const cpf = onlyDigits(req.body?.cpf);
-    const orderId = String(req.body?.orderId ?? "").trim();
+    const orderRef = String(req.body?.orderId ?? "").trim();
+    let orderId = orderRef;
     const description = String(req.body?.description ?? "").trim();
     const trackingCode = String(req.body?.trackingCode ?? "").trim();
     const imageData = req.body?.imageData == null ? null : String(req.body.imageData);
@@ -369,6 +377,25 @@ router.post("/support/tickets", async (req, res) => {
       const message = error instanceof Error ? error.message : "Endereco invalido.";
       res.status(400).json({ error: "INVALID_INPUT", message });
       return;
+    }
+
+    if (isSupportOrderRef(orderRef)) {
+      const refSecret = readCheckoutTokenSecret();
+      const cpfOrders = await db
+        .select({ id: ordersTable.id })
+        .from(ordersTable)
+        .where(
+          and(
+            buildOrdersTenantWhere(tenantId),
+            sql`${normalizedDocumentSql(ordersTable.clientDocument)} = ${cpf}`,
+          ),
+        );
+      const match = cpfOrders.find((row) => supportOrderRefMatches(refSecret, orderRef, { tenantId, orderId: row.id, cpf }));
+      if (!match) {
+        res.status(404).json({ error: "NOT_FOUND", message: "Pedido nao encontrado para este CPF." });
+        return;
+      }
+      orderId = match.id;
     }
 
     const problemType = parseInsuranceProblem(req.body?.problemType) || "missing_items";
