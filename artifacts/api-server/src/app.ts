@@ -158,6 +158,7 @@ function getRefererOrigin(referer?: string | null): string | null {
 const sensitivePublicWritePaths = new Set([
   "/api/orders",
   "/api/checkout/pix",
+  "/api/pix/generate",
   "/api/custom-charges",
   "/api/support/orders-by-cpf",
   "/api/support/tickets",
@@ -261,6 +262,10 @@ const publicWriteRateRules: Record<string, RateLimitRule> = {
   "/api/checkout/pix": {
     windowMs: Number(process.env.RL_PUBLIC_CHECKOUT_WINDOW_MS || 10 * 60 * 1000),
     max: Number(process.env.RL_PUBLIC_CHECKOUT_MAX || 40),
+  },
+  "/api/pix/generate": {
+    windowMs: Number(process.env.RL_PUBLIC_PIX_GENERATE_WINDOW_MS || 10 * 60 * 1000),
+    max: Number(process.env.RL_PUBLIC_PIX_GENERATE_MAX || 12),
   },
   "/api/custom-charges": {
     windowMs: Number(process.env.RL_PUBLIC_CUSTOM_CHARGES_WINDOW_MS || 10 * 60 * 1000),

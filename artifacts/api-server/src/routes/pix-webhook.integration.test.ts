@@ -464,10 +464,25 @@ test("regenerar PIX com valor do navegador menor não chama o gateway", async ()
     shippingType: "normal",
     includeInsurance: false,
     orderId: "order-generate",
+    previousTransactionId: "tx-old",
   });
   assert.equal(response.status, 400);
   assert.equal(response.json.error, "PIX_AMOUNT_REJECTED");
   const [order] = await db.select().from(ordersTable).where(eq(ordersTable.id, "order-generate"));
   assert.equal(order?.transactionId, "tx-old");
   assert.equal(order?.status, "awaiting_payment");
+});
+
+test("regenerar PIX só com o número do pedido não troca a transação", async () => {
+  await insertOrder("order-generate-steal", "tx-cliente", "200.00");
+  const response = await post("/api/pix/generate", {
+    amount: 200,
+    shippingType: "normal",
+    includeInsurance: false,
+    orderId: "order-generate-steal",
+  });
+  assert.equal(response.status, 403);
+  assert.equal(response.json.error, "PIX_REGENERATE_FORBIDDEN");
+  const [order] = await db.select().from(ordersTable).where(eq(ordersTable.id, "order-generate-steal"));
+  assert.equal(order?.transactionId, "tx-cliente");
 });

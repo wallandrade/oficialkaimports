@@ -252,3 +252,22 @@ test("contador de linhas aceita os dois formatos do driver", () => {
   assert.equal(updatedRowCount({ rowsAffected: 2 }), 2);
   assert.equal(updatedRowCount(undefined), 0);
 });
+
+test("número do pedido sozinho não troca o PIX que já existe", () => {
+  const base = { orderFound: true, orderStatus: "awaiting_payment", orderTotal: 200, clientAmount: 200 };
+  const semPix = regeneratePixChargeDecision({ ...base, currentTransactionId: "" });
+  assert.equal(semPix.ok, true);
+
+  const semProva = regeneratePixChargeDecision({ ...base, currentTransactionId: "tx-atual" });
+  assert.equal(semProva.ok, false);
+  if (!semProva.ok) {
+    assert.equal(semProva.reason, "not_current_charge");
+    assert.equal(semProva.httpStatus, 403);
+  }
+
+  const outra = regeneratePixChargeDecision({ ...base, currentTransactionId: "tx-atual", previousTransactionId: "tx-velho" });
+  assert.equal(outra.ok, false);
+
+  const certa = regeneratePixChargeDecision({ ...base, currentTransactionId: "tx-atual", previousTransactionId: "tx-atual" });
+  assert.equal(certa.ok, true);
+});

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, ordersTable, siteSettingsTable, tenantSettingsTable } from "@workspace/db";
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
 import { broadcastNotification } from "./notifications";
 import {
   createPixChargeWithProvider,
@@ -66,18 +66,13 @@ router.post("/pix/generate", async (req, res) => {
   try {
     const tenantId = await requirePublicTenantId(req as any, res);
     if (!tenantId) return;
-    const { client, amount, shippingType, includeInsurance, orderId } = req.body as {
-      client: { name: string; email: string; phone: string; document: string };
+    const { amount, shippingType, includeInsurance, orderId, previousTransactionId } = req.body as {
       amount: number;
       shippingType?: string;
       includeInsurance?: boolean;
       orderId?: string;
+      previousTransactionId?: string;
     };
-
-    if (!client?.name || !client?.email || !client?.phone || !client?.document) {
-      res.status(400).json({ error: "INVALID_INPUT", message: "Nome, e-mail, telefone e CPF são obrigatórios." });
-      return;
-    }
 
     if (!amount || Number(amount) <= 0) {
       res.status(400).json({ error: "INVALID_INPUT", message: "Valor inválido. Deve ser maior que zero." });
@@ -99,7 +94,16 @@ router.post("/pix/generate", async (req, res) => {
     }
 
     const [order] = await db
-      .select({ id: ordersTable.id, status: ordersTable.status, total: ordersTable.total })
+      .select({
+        id: ordersTable.id,
+        status: ordersTable.status,
+        total: ordersTable.total,
+        transactionId: ordersTable.transactionId,
+        clientName: ordersTable.clientName,
+        clientEmail: ordersTable.clientEmail,
+        clientPhone: ordersTable.clientPhone,
+        clientDocument: ordersTable.clientDocument,
+      })
       .from(ordersTable)
       .where(and(eq(ordersTable.id, orderId), eq(ordersTable.tenantId, tenantId)))
       .limit(1);
@@ -108,9 +112,27 @@ router.post("/pix/generate", async (req, res) => {
       orderStatus: order?.status || "",
       orderTotal: Number(order?.total ?? 0),
       clientAmount: Number(amount),
+      currentTransactionId: order?.transactionId || "",
+      previousTransactionId: typeof previousTransactionId === "string" ? previousTransactionId : "",
     });
     if (!chargeDecision.ok) {
+      if (chargeDecision.reason === "not_current_charge") {
+        res.status(403).json({ error: "PIX_REGENERATE_FORBIDDEN", message: "Abra a página do PIX deste pedido para gerar um novo código." });
+        return;
+      }
       res.status(chargeDecision.httpStatus).json({ error: "PIX_AMOUNT_REJECTED", message: "O valor do PIX precisa ser o total do pedido." });
+      return;
+    }
+
+    // Os dados do pagador vêm do pedido, não do que o navegador mandou.
+    const client = {
+      name: String(order?.clientName || ""),
+      email: String(order?.clientEmail || ""),
+      phone: String(order?.clientPhone || ""),
+      document: String(order?.clientDocument || ""),
+    };
+    if (!client.name || !client.email || !client.phone || !client.document) {
+      res.status(400).json({ error: "INVALID_INPUT", message: "Pedido sem nome, e-mail, telefone ou CPF." });
       return;
     }
 
@@ -171,9 +193,13 @@ router.post("/pix/generate", async (req, res) => {
             eq(ordersTable.id, orderId),
             eq(ordersTable.tenantId, tenantId),
             notInArray(ordersTable.status, ["paid", "completed"]),
+            // Só troca se o PIX ligado ainda é o que foi conferido acima.
+            order?.transactionId
+              ? eq(ordersTable.transactionId, order.transactionId)
+              : or(isNull(ordersTable.transactionId), eq(ordersTable.transactionId, "")),
           ));
         if (updatedRowCount(linked) < 1) {
-          res.status(409).json({ error: "PIX_AMOUNT_REJECTED", message: "O pedido já foi pago." });
+          res.status(409).json({ error: "PIX_AMOUNT_REJECTED", message: "O pedido já foi pago ou o PIX mudou. Recarregue a página." });
           return;
         }
       } catch (dbErr) {
