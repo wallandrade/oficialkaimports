@@ -82,7 +82,7 @@ function SearchBar({
   searchValue: string;
   setSearchValue: (v: string) => void;
   onSearch: () => void;
-  onSelectSuggestion: (name: string) => void;
+  onSelectSuggestion: (product: ProductSuggestion) => void;
   suggestions: ProductSuggestion[];
   showSuggestions: boolean;
   setShowSuggestions: (v: boolean) => void;
@@ -145,7 +145,7 @@ function SearchBar({
               <button
                 key={p.id}
                 type="button"
-                onClick={() => onSelectSuggestion(p.name)}
+                onClick={() => onSelectSuggestion(p)}
                 className="w-full flex items-center gap-3 px-4 py-3 hover:bg-primary/5 text-left transition-colors border-b border-border/40 last:border-0"
               >
                 {p.image ? (
@@ -277,16 +277,14 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
     }
   }
 
-  function selectSuggestion(name: string) {
-    setSearchValue(name);
+  // Tocar num resultado abre a página do produto, como na Yuri Imports.
+  function selectSuggestion(product: ProductSuggestion) {
+    setSearchValue("");
     setShowSuggestions(false);
     setMobileSearchOpen(false);
     setMenuOpen(false);
-    if (isPharma) {
-      setLocation(pharmaCatalogHref(sellerHomeHref, { ...pharmaFilters, q: name }));
-      return;
-    }
-    setLocation(`${sellerHomeHref}?q=${encodeURIComponent(name)}`);
+    const productId = encodeURIComponent(product.id);
+    setLocation(sellerSlug ? `/${encodeURIComponent(sellerSlug)}/produto/${productId}` : `/produto/${productId}`);
   }
 
   function clearPharmaSearch() {
