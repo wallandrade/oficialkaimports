@@ -1,15 +1,19 @@
-// Script para atualizar a senha do admin existente
-// Basta rodar: pnpm tsx scripts/src/update-admin-password.ts
+// Script para trocar a senha de um admin existente.
+// Uso: ADMIN_USERNAME=... ADMIN_NEW_PASSWORD=... pnpm tsx scripts/src/update-admin-password.ts
+// Nunca escreva usuário ou senha no código: o repositório é público.
 
 import { db, adminUsersTable } from "../../lib/db/src/index";
 import { sql } from "drizzle-orm";
-import crypto from "crypto";
+import { hashAdminPasswordSync, requireEnv } from "./admin-password-hash";
 
 async function main() {
-  const username = "jorge2306@gmail.com";
-  const password = "@Gh230600";
-  const salt = crypto.randomBytes(16).toString("hex");
-  const passwordHash = crypto.createHash("sha256").update(password + salt).digest("hex");
+  const username = requireEnv("ADMIN_USERNAME");
+  const password = requireEnv("ADMIN_NEW_PASSWORD");
+  if (password.length < 12) {
+    console.error("Use uma senha com pelo menos 12 caracteres.");
+    process.exit(1);
+  }
+  const { passwordHash, salt } = hashAdminPasswordSync(password);
 
   // Busca ignorando case e espaços
   const [user] = await db.select().from(adminUsersTable)
@@ -20,7 +24,7 @@ async function main() {
     return;
   }
 
-  const updated = await db.update(adminUsersTable)
+  await db.update(adminUsersTable)
     .set({ passwordHash, salt })
     .where(sql`id = ${user.id}`);
 

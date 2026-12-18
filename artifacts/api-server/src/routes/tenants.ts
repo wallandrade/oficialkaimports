@@ -13,6 +13,7 @@ import {
   removeAllLoja1ProductsFromTenant,
   syncAllLoja1ProductsToTenant,
 } from "../lib/tenant-product-sync";
+import { hashAdminPassword } from "../lib/admin-password";
 import { DEFAULT_MOTOBOY_NEIGHBORHOODS } from "../lib/default-motoboy-neighborhoods";
 
 const router: IRouter = Router();
@@ -36,14 +37,6 @@ function normalizeSlug(value: string): string {
     .replace(/[^a-z0-9-]/g, "")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-function hashPassword(password: string, salt: string): string {
-  return crypto.createHash("sha256").update(password + salt).digest("hex");
-}
-
-function generateSalt(): string {
-  return crypto.randomBytes(16).toString("hex");
 }
 
 function generateId(): string {
@@ -930,9 +923,9 @@ router.patch("/admin/tenants/:tenantId/admin-credentials", requirePrimaryAdmin, 
     }
 
     if (newPassword) {
-      const salt = generateSalt();
-      updatePayload.salt = salt;
-      updatePayload.passwordHash = hashPassword(newPassword, salt);
+      const hashed = await hashAdminPassword(newPassword);
+      updatePayload.salt = hashed.salt;
+      updatePayload.passwordHash = hashed.passwordHash;
     }
 
     await db.update(adminUsersTable).set(updatePayload).where(eq(adminUsersTable.id, tenantAdmin.id));
@@ -1118,13 +1111,13 @@ router.post("/admin/tenants", requirePrimaryAdmin, async (req, res) => {
       );
 
       if (shouldCreateAdminUser) {
-        const salt = generateSalt();
+        const { passwordHash: createdAdminHash, salt } = await hashAdminPassword(cleanNewAdminPassword);
         const createdAdminId = generateId();
 
         await tx.insert(adminUsersTable).values({
           id: createdAdminId,
           username: cleanNewAdminUsername,
-          passwordHash: hashPassword(cleanNewAdminPassword, salt),
+          passwordHash: createdAdminHash,
           salt,
           isPrimary: false,
           createdBy: scope?.username || null,

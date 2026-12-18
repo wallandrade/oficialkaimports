@@ -6,13 +6,13 @@
 
 import { db, adminUsersTable } from "../../lib/db/src/index";
 import crypto from "crypto";
+import { hashAdminPasswordSync, requireEnv } from "./admin-password-hash";
 
 async function main() {
-  const username = process.env.ADMIN_USERNAME || "admin";
-  const password = process.env.ADMIN_PASSWORD || "admin123";
+  const username = requireEnv("ADMIN_USERNAME").toLowerCase();
+  const password = requireEnv("ADMIN_PASSWORD");
   const isPrimary = true;
-  const salt = crypto.randomBytes(16).toString("hex");
-  const passwordHash = crypto.createHash("sha256").update(password + salt).digest("hex");
+  const { passwordHash, salt } = hashAdminPasswordSync(password);
   const id = crypto.randomBytes(8).toString("hex");
 
   await db.insert(adminUsersTable).values({
