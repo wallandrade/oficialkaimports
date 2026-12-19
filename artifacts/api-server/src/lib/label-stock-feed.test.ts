@@ -6,7 +6,9 @@ import {
   getLabelStockSyncToken,
   inspectLabelStock,
   labelStockAuthStatus,
+  labelAccountPool,
   labelStockCode,
+  legacyFozExitNet,
   parseLabelStockResult,
   publishLabelProducts,
   readLabelStockCredential,
@@ -48,7 +50,7 @@ test("lista só etiqueta pronta de Motoboy, Minas ou Santa Catarina", () => {
 
   assert.equal(inspectLabelStock(source({ pool: "minas" })).published?.warehouse, "minas");
   assert.equal(inspectLabelStock(source({ pool: "santa_catarina" })).published?.warehouse, "santa_catarina");
-  assert.equal(inspectLabelStock(source({ pool: "loja" })).published, null);
+  assert.equal(inspectLabelStock(source({ pool: "loja" })).published, null, "Fóz sem conta reconhecida fica de fora");
   assert.equal(inspectLabelStock(source({ pool: "sao paulo" })).published, null);
   assert.equal(inspectLabelStock(source({ pool: "motoboy", shippingType: "São Paulo" })).published?.warehouse, "motoboy");
 });
@@ -129,4 +131,110 @@ test("token da lista é o LABEL_STOCK_SYNC_TOKEN", () => {
   assert.equal(readLabelStockCredential("", "segredo"), "segredo");
   if (prev == null) delete process.env.LABEL_STOCK_SYNC_TOKEN;
   else process.env.LABEL_STOCK_SYNC_TOKEN = prev;
+});
+
+test("etiqueta de conta São Paulo, Minas ou Santa Catarina entra mesmo com o pedido em Fóz", () => {
+  assert.equal(labelAccountPool("env", "São Paulo"), "motoboy");
+  assert.equal(labelAccountPool("env", null), "motoboy");
+  assert.equal(labelAccountPool("x1", "Conta SP"), "motoboy");
+  assert.equal(labelAccountPool("x2", "Minas Gerais"), "minas");
+  assert.equal(labelAccountPool("x3", "Estoque MG"), "minas");
+  assert.equal(labelAccountPool("x4", "Santa Catarina"), "santa_catarina");
+  assert.equal(labelAccountPool("tenant", "Conta da loja"), null, "nome sem estoque não é adivinhado");
+  assert.equal(labelAccountPool("x5", ""), null);
+
+  const sp = inspectLabelStock(source({
+    pool: "",
+    shippingType: "PAC",
+    envioecomAccountId: "env",
+    envioecomAccountName: "São Paulo",
+  })).published;
+  assert.ok(sp);
+  assert.equal(sp.warehouse, "motoboy", "São Paulo abate o saldo Motoboy");
+  assert.equal(sp.lane, "sao_paulo");
+
+  const fozPackage = inspectLabelStock(source({
+    pool: "loja",
+    envioecomAccountId: "x2",
+    envioecomAccountName: "Minas",
+  })).published;
+  assert.equal(fozPackage?.warehouse, "minas");
+  assert.equal(fozPackage?.lane, "minas");
+
+  assert.equal(inspectLabelStock(source({
+    pool: "loja",
+    envioecomAccountId: "x4",
+    envioecomAccountName: "Santa Catarina",
+  })).published?.lane, "santa_catarina");
+
+  // Pool explícito da Yury vence a conta.
+  assert.equal(inspectLabelStock(source({
+    pool: "minas",
+    envioecomAccountId: "env",
+    envioecomAccountName: "São Paulo",
+  })).published?.warehouse, "minas");
+
+  // Fóz sem etiqueta não entra, mesmo com conta.
+  assert.equal(inspectLabelStock(source({
+    pool: "loja",
+    labelUrl: null,
+    envioecomStatus: "Envio criado",
+    envioecomAccountId: "env",
+    envioecomAccountName: "São Paulo",
+  })).published, null);
+});
+
+test("pedido de Fóz que já teve qualquer saída não volta a abater outro estoque", () => {
+  const base = {
+    pool: "",
+    shippingType: "SEDEX",
+    envioecomAccountId: "env",
+    envioecomAccountName: "São Paulo",
+  };
+  assert.ok(inspectLabelStock(source(base)).published);
+  assert.equal(inspectLabelStock(source({ ...base, exitedPools: "loja" })).published, null);
+  assert.equal(inspectLabelStock(source({ ...base, exitedPools: "loja" })).closure, "baixou_estoque");
+  assert.equal(inspectLabelStock(source({ ...base, legacyFozExit: true })).published, null);
+  assert.equal(inspectLabelStock(source({ ...base, waived: true })).closure, "saiu_sem_abater");
+  assert.equal(inspectLabelStock(source({ ...base, orderStatus: "cancelled" })).published, null);
+
+  // Pool Motoboy explícito segue a regra antiga: só a saída do próprio Motoboy fecha.
+  assert.ok(inspectLabelStock(source({ pool: "motoboy", exitedPools: "loja" })).published);
+  assert.equal(inspectLabelStock(source({ pool: "motoboy", exitedPools: "motoboy" })).published, null);
+
+  assert.equal(legacyFozExitNet([
+    { type: "exit", reason: "Saída por envio do pedido #10", quantity: -2 },
+  ]), -2);
+  assert.equal(legacyFozExitNet([
+    { type: "exit", reason: "Saída por envio do pedido #10", quantity: -2 },
+    { type: "entry", reason: "Estorno de saída do pedido #10", quantity: 2 },
+  ]), 0);
+  assert.equal(legacyFozExitNet([{ type: "exit", reason: "Ajuste", quantity: -5 }]), 0);
+});
+
+test("motoboy marcado como enviado sem baixa entra sem etiqueta, na aba Motoboy", () => {
+  const motoboy = {
+    pool: "",
+    shippingType: "Motoboy",
+    labelUrl: null,
+    envioecomStatus: null,
+    barcode: null,
+  };
+  assert.equal(inspectLabelStock(source(motoboy)).published, null, "não enviado ainda");
+  const sent = inspectLabelStock(source({ ...motoboy, enviado: true })).published;
+  assert.ok(sent);
+  assert.equal(sent.warehouse, "motoboy");
+  assert.equal(sent.lane, "motoboy");
+  assert.equal(sent.status, "Enviado");
+  assert.equal(inspectLabelStock(source({ ...motoboy, enviado: true, exitedPools: "motoboy" })).published, null);
+  assert.equal(inspectLabelStock(source({ ...motoboy, enviado: true, reserved: true })).published, null);
+  assert.equal(inspectLabelStock(source({ ...motoboy, enviado: true, orderStatus: "cancelled" })).published, null);
+
+  // Pacote motoboy enviado sem baixa.
+  assert.equal(inspectLabelStock(source({ pool: "motoboy", shippingType: "Motoboy", labelUrl: null, envioecomStatus: null, enviado: true })).published?.lane, "motoboy");
+  // Enviado sem etiqueta de Minas/Santa Catarina continua de fora (precisa da etiqueta).
+  assert.equal(inspectLabelStock(source({ pool: "minas", labelUrl: null, envioecomStatus: null, enviado: true })).published, null);
+  // Motoboy com etiqueta de Correios vai para São Paulo; entrega de motoboy com etiqueta fica em Motoboy.
+  assert.equal(inspectLabelStock(source({ pool: "motoboy", shippingType: "SEDEX" })).published?.lane, "sao_paulo");
+  assert.equal(inspectLabelStock(source({ pool: "motoboy", shippingType: "Motoboy" })).published?.lane, "motoboy");
 });
