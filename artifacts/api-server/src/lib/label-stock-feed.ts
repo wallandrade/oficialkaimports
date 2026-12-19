@@ -8,7 +8,9 @@ import {
   defaultKaInventoryExitPool,
   isYuryInventoryPool,
   normalizeYuryProductName,
+  parseKaInventoryExitPool,
   parseKaInventoryExitedPools,
+  type KaInventoryExitPool,
   type YuryInventoryPool,
 } from "./yury-inventory";
 
@@ -21,20 +23,29 @@ export type LabelStockProduct = {
   quantity: number;
 };
 
+/** Estoque da Yuri que a baixa abate. "loja" = Fóz Guaçu. */
+export type LabelStockWarehouse = KaInventoryExitPool;
+/** Aba da fila de baixa da Yuri. São Paulo abate o saldo Motoboy. */
+export type LabelStockLane = LabelStockWarehouse | "sao_paulo";
+
 export type PendingLabelStock = {
   labelId: string;
   orderNumber: number | null;
   customerName: string;
   status: string;
   code: string | null;
-  warehouse: YuryInventoryPool;
+  /** Saldo da Yuri que a baixa abate. Yuri antiga descarta "loja". */
+  warehouse: LabelStockWarehouse;
+  /** Aba onde a Yuri mostra a linha. Yuri antiga ignora e usa warehouse. */
+  lane: LabelStockLane;
   products: LabelStockProduct[];
 };
 
 export type LabelStockClosure = LabelStockResult | null;
 
 export type LabelStockInspect = {
-  warehouse: YuryInventoryPool | null;
+  warehouse: LabelStockWarehouse | null;
+  via: WarehouseVia;
   closure: LabelStockClosure;
   published: PendingLabelStock | null;
 };
@@ -64,6 +75,15 @@ export type LabelStockSource = {
   trackingCode?: string | null;
   trackingKey?: string | null;
   manualCode?: string | null;
+  /** Conta EnvioEcom que emitiu a etiqueta (id e nome). */
+  envioecomAccountId?: string | null;
+  envioecomAccountName?: string | null;
+  /** Marcado como enviado na KA (pedido ou pacote). */
+  enviado?: boolean | null;
+  /** Já houve saída de Fóz por movimento antigo (sem inventoryExitedPools). */
+  legacyFozExit?: boolean;
+  /** A Yuri já abateu o estoque Fóz dela por esta linha (evento label_stock_exited). */
+  yuryFozDebited?: boolean;
   items: LabelItem[];
   yuryProducts: Array<{ productId: string; productName: string }>;
 };
@@ -136,46 +156,120 @@ export function publishLabelProducts(
   return [...grouped.values()];
 }
 
-function resolvedWarehouse(input: LabelStockSource): YuryInventoryPool | null {
-  const fromPool = isYuryInventoryPool(String(input.pool || ""))
-    ? input.pool as YuryInventoryPool
-    : null;
-  if (fromPool) return fromPool;
-  if (input.pool != null && String(input.pool).trim()) return null;
-  const fallback = defaultKaInventoryExitPool({
-    shippingType: input.shippingType,
-    motoboyDeliveryDate: input.motoboyDeliveryDate,
-    motoboyDeliveryTime: input.motoboyDeliveryTime,
-    inventoryExitPool: input.inventoryExitPool,
-  });
-  return isYuryInventoryPool(fallback) ? fallback : null;
+function foldText(value: unknown): string {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
 }
 
-function labelReady(input: LabelStockSource): boolean {
-  if (String(input.orderStatus || "").trim().toLowerCase() === "cancelled") return false;
+function isMotoboyShipping(value: unknown): boolean {
+  return foldText(value).includes("motoboy");
+}
+
+/**
+ * Estoque da Yuri pela conta EnvioEcom que emitiu a etiqueta.
+ * Conta "São Paulo" (ou a conta do servidor) sai do saldo Motoboy, como na Yuri.
+ * Conta sem nome reconhecível fica de fora: não adivinha o estoque.
+ */
+export function labelAccountPool(
+  accountId?: string | null,
+  accountName?: string | null,
+): YuryInventoryPool | null {
+  const name = foldText(accountName);
+  if (/santa catarina/.test(name)) return "santa_catarina";
+  if (/\bminas\b|\bmg\b/.test(name)) return "minas";
+  if (/sao paulo|\bsp\b/.test(name)) return "motoboy";
+  if (String(accountId || "").trim() === "env") return "motoboy";
+  return null;
+}
+
+/**
+ * Como a linha chegou ao estoque:
+ * - "pool": estoque Motoboy, Minas ou Santa Catarina escolhido na KA (baixa direto na Yuri).
+ * - "account": pedido em Fóz (ou sem estoque) etiquetado por conta São Paulo, Minas ou Santa Catarina.
+ * - "foz": pedido de Fóz. A KA abate o Fóz dela; a Yuri abate o Fóz da Yuri por esta fila.
+ */
+export type WarehouseVia = "pool" | "account" | "foz" | null;
+
+type ResolvedWarehouse = { warehouse: LabelStockWarehouse | null; via: WarehouseVia };
+
+function resolvedWarehouse(input: LabelStockSource): ResolvedWarehouse {
+  const poolText = String(input.pool ?? "").trim();
+  if (isYuryInventoryPool(poolText)) return { warehouse: poolText, via: "pool" };
+  if (!poolText) {
+    const fallback = defaultKaInventoryExitPool({
+      shippingType: input.shippingType,
+      motoboyDeliveryDate: input.motoboyDeliveryDate,
+      motoboyDeliveryTime: input.motoboyDeliveryTime,
+      inventoryExitPool: input.inventoryExitPool,
+    });
+    if (isYuryInventoryPool(fallback)) return { warehouse: fallback, via: "pool" };
+  } else if (parseKaInventoryExitPool(poolText) !== "loja") {
+    return { warehouse: null, via: null };
+  }
+  // Daqui para baixo o pedido está em Fóz (escolhido ou padrão).
+  const exitedPools = parseKaInventoryExitedPools(input.exitedPools);
+  // Já saiu direto de um estoque da Yuri (pedido trocado de estoque depois): a regra antiga fecha.
+  const yuryExit = exitedPools.find((pool): pool is YuryInventoryPool => isYuryInventoryPool(pool));
+  if (yuryExit) return { warehouse: yuryExit, via: "pool" };
+  // A KA já registrou saída do Fóz dela: o envio foi de Fóz.
+  // Pacote de Fóz reservado = a KA já abateu o Fóz dela por esse pacote.
+  const kaFozExit = exitedPools.includes("loja")
+    || Boolean(input.legacyFozExit)
+    || (parseKaInventoryExitPool(poolText) === "loja" && Boolean(input.reserved));
+  if (kaFozExit) return { warehouse: "loja", via: "foz" };
+  const byAccount = labelAccountPool(input.envioecomAccountId, input.envioecomAccountName);
+  if (byAccount) return { warehouse: byAccount, via: "account" };
+  return { warehouse: "loja", via: "foz" };
+}
+
+function isCancelled(input: LabelStockSource): boolean {
+  return String(input.orderStatus || "").trim().toLowerCase() === "cancelled";
+}
+
+function hasLabel(input: LabelStockSource): boolean {
   return hasEnvioEcomLabelReady({
     envioecomLabelUrl: input.labelUrl,
     envioecomStatus: input.envioecomStatus,
   });
 }
 
-export function inspectLabelStock(input: LabelStockSource): LabelStockInspect {
-  const warehouse = resolvedWarehouse(input);
-  const exited = warehouse
-    ? parseKaInventoryExitedPools(input.exitedPools).includes(warehouse)
-    : false;
-  const closure: LabelStockClosure = input.reserved || exited
-    ? "baixou_estoque"
-    : input.waived
-      ? "saiu_sem_abater"
-      : null;
-  const ready = labelReady(input);
-  if (!warehouse || !ready || closure) {
-    return { warehouse, closure, published: null };
+function closureOf(input: LabelStockSource, warehouse: LabelStockWarehouse | null, via: WarehouseVia): LabelStockClosure {
+  if (!warehouse) return null;
+  let debited: boolean;
+  if (via === "foz") {
+    // A baixa do Fóz da KA (inventoryExitedPools, pacote reservado) não conta: é outro saldo.
+    debited = Boolean(input.yuryFozDebited);
+  } else {
+    debited = Boolean(input.reserved) || parseKaInventoryExitedPools(input.exitedPools).includes(warehouse);
   }
-  const status = String(input.envioecomStatus || "").trim() || "Etiqueta emitida";
+  if (debited) return "baixou_estoque";
+  if (input.waived) return "saiu_sem_abater";
+  return null;
+}
+
+export function inspectLabelStock(input: LabelStockSource): LabelStockInspect {
+  const { warehouse, via } = resolvedWarehouse(input);
+  const closure = closureOf(input, warehouse, via);
+  const labeled = hasLabel(input);
+  // Sem etiqueta: motoboy local ou Fóz entram quando foram marcados como enviados, como na Yuri.
+  const sentWithoutLabel = Boolean(input.enviado) && (
+    (warehouse === "motoboy" && via === "pool") || via === "foz"
+  );
+  const ready = !isCancelled(input) && (labeled || sentWithoutLabel);
+  if (!warehouse || !ready || closure) {
+    return { warehouse, via, closure, published: null };
+  }
+  const lane: LabelStockLane = warehouse === "motoboy" && labeled && !isMotoboyShipping(input.shippingType)
+    ? "sao_paulo"
+    : warehouse;
+  const status = String(input.envioecomStatus || "").trim()
+    || (labeled ? "Etiqueta emitida" : "Enviado");
   return {
     warehouse,
+    via,
     closure: null,
     published: {
       labelId: input.labelId,
@@ -184,9 +278,23 @@ export function inspectLabelStock(input: LabelStockSource): LabelStockInspect {
       status,
       code: labelStockCode(input),
       warehouse,
+      lane,
       products: publishLabelProducts(input.items, input.yuryProducts),
     },
   };
+}
+
+/** Evento que registra que a Yuri abateu o Fóz dela por uma linha (pedido ou pacote). */
+export function yuryFozDebitedLabelId(action: unknown, payload: unknown): string | null {
+  if (String(action || "") !== "label_stock_exited") return null;
+  let value = payload;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value) as unknown; } catch { return null; }
+  }
+  const rec = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  if (rec.warehouse !== "loja" || rec.result !== "baixou_estoque") return null;
+  const labelId = String(rec.labelId || "").trim();
+  return labelId || null;
 }
 
 export function decideLabelStockWrite(input: {
@@ -202,6 +310,27 @@ export function decideLabelStockWrite(input: {
   if (input.closure) return { http: 409, code: "RESULT_CONFLICT" };
   if (!input.published) return { http: 404, code: "LABEL_NOT_FOUND" };
   return { http: 200, alreadyApplied: false, callsYuryExit: false };
+}
+
+/** Mesmo saldo de hasLegacyFozExit (order-enviado.ts), em lote: saída de Fóz antiga por movimento. */
+export function legacyFozExitNet(rows: Array<{ type: unknown; reason: unknown; quantity: unknown }>): number {
+  let net = 0;
+  for (const row of rows) {
+    const type = String(row.type || "").trim().toLowerCase();
+    const reason = String(row.reason || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLowerCase();
+    const qty = Number(row.quantity) || 0;
+    const isOrderExit = type === "exit" && qty < 0 && reason.startsWith("saida por envio do pedido");
+    const isOrderEstorno = type === "entry" && qty > 0 && (
+      reason.startsWith("estorno de saida do pedido")
+      || reason.startsWith("estorno de baixa do pedido")
+    );
+    if (isOrderExit || isOrderEstorno) net += qty;
+  }
+  return net;
 }
 
 function safeEqual(expected: string, provided: string): boolean {
