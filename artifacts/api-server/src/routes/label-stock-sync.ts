@@ -1,6 +1,7 @@
+import { randomBytes } from "crypto";
 import { and, eq, inArray, isNull, ne, or, sql, type AnyColumn } from "drizzle-orm";
 import { Router, type IRouter } from "express";
-import { db, inventoryMovementsTable, orderShipmentsTable, ordersTable } from "@workspace/db";
+import { db, inventoryMovementsTable, orderEventsTable, orderShipmentsTable, ordersTable } from "@workspace/db";
 import { getEnvioEcomAccountNameMap } from "../lib/envioecom-accounts";
 import { addOrderEvent } from "../lib/order-events";
 import { parseOrderShipmentItems } from "../lib/order-shipments-logic";
@@ -11,6 +12,7 @@ import {
   labelStockAuthStatus,
   legacyFozExitNet,
   parseLabelStockResult,
+  yuryFozDebitedLabelId,
   readLabelStockCredential,
   type LabelStockResult,
   type LabelStockSource,
@@ -20,7 +22,7 @@ import { listYuryInventoryBalances } from "../lib/yury-inventory-sync";
 import {
   addKaInventoryExitedPool,
   serializeKaInventoryExitedPools,
-  type YuryInventoryPool,
+  type KaInventoryExitPool,
 } from "../lib/yury-inventory";
 
 const router: IRouter = Router();
@@ -91,6 +93,27 @@ async function legacyFozExitIds(orderIds: string[]): Promise<Set<string>> {
   return out;
 }
 
+/** Linhas (pedido ou pacote) em que a Yuri já abateu o Fóz dela, pelos eventos gravados aqui. */
+async function yuryFozDebitedLabels(orderIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const unique = [...new Set(orderIds.filter(Boolean))];
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
+    const rows = await db
+      .select({ action: orderEventsTable.action, payload: orderEventsTable.payload })
+      .from(orderEventsTable)
+      .where(and(
+        inArray(orderEventsTable.orderId, chunk),
+        eq(orderEventsTable.action, "label_stock_exited"),
+      ));
+    for (const row of rows) {
+      const labelId = yuryFozDebitedLabelId(row.action, row.payload);
+      if (labelId) out.add(labelId);
+    }
+  }
+  return out;
+}
+
 const HAS_ACCOUNT = (column: AnyColumn) => sql`${column} IS NOT NULL AND ${column} <> ''`;
 
 function compareLabels(a: PendingLabelStock, b: PendingLabelStock): number {
@@ -142,11 +165,13 @@ router.get("/integrations/labels/pending-stock", async (req, res) => {
       .innerJoin(ordersTable, eq(orderShipmentsTable.orderId, ordersTable.id))
       .where(and(
         or(
-          inArray(orderShipmentsTable.inventoryPool, [...YURY_POOLS]),
-          // Pacote de Fóz etiquetado por conta EnvioEcom (São Paulo, Minas, Santa Catarina).
-          and(eq(orderShipmentsTable.inventoryPool, "loja"), HAS_ACCOUNT(orderShipmentsTable.envioecomAccountId)),
+          and(
+            inArray(orderShipmentsTable.inventoryPool, [...YURY_POOLS]),
+            eq(orderShipmentsTable.inventoryReserved, false),
+          ),
+          // Pacote de Fóz: entra mesmo reservado (a reserva é do Fóz da KA, não da Yuri).
+          eq(orderShipmentsTable.inventoryPool, "loja"),
         ),
-        eq(orderShipmentsTable.inventoryReserved, false),
         isNull(orderShipmentsTable.labelStockWaivedAt),
         ne(ordersTable.status, "cancelled"),
       ));
@@ -188,12 +213,11 @@ router.get("/integrations/labels/pending-stock", async (req, res) => {
             sql`${ordersTable.motoboyDeliveryDate} IS NOT NULL`,
             sql`${ordersTable.motoboyDeliveryTime} IS NOT NULL AND ${ordersTable.motoboyDeliveryTime} <> ''`,
           ),
-          // Pedido de Fóz (ou sem estoque) etiquetado por conta EnvioEcom, sem saída registrada.
-          and(
-            HAS_ACCOUNT(ordersTable.envioecomAccountId),
-            eq(ordersTable.inventoryReserved, false),
-            sql`(${ordersTable.inventoryExitedPools} IS NULL OR ${ordersTable.inventoryExitedPools} = '')`,
-          ),
+          // Pedido de Fóz (ou sem estoque) que já saiu: enviado ou com etiqueta.
+          eq(ordersTable.enviado, true),
+          HAS_ACCOUNT(ordersTable.envioecomAccountId),
+          sql`${ordersTable.envioecomLabelUrl} IS NOT NULL AND ${ordersTable.envioecomLabelUrl} <> ''`,
+          sql`${ordersTable.envioecomStatus} IS NOT NULL AND ${ordersTable.envioecomStatus} <> ''`,
         ),
       ));
 
@@ -203,6 +227,10 @@ router.get("/integrations/labels/pending-stock", async (req, res) => {
         .filter((row) => !splitIds.has(row.id) && String(row.accountId || "").trim())
         .map((row) => row.id),
     );
+    const fozDebited = await yuryFozDebitedLabels([
+      ...packageRows.filter((row) => splitIds.has(String(row.orderId))).map((row) => String(row.orderId)),
+      ...orderRows.filter((row) => !splitIds.has(row.id)).map((row) => row.id),
+    ]);
 
     const labels: PendingLabelStock[] = [];
     for (const row of packageRows) {
@@ -219,6 +247,7 @@ router.get("/integrations/labels/pending-stock", async (req, res) => {
         enviado: Boolean(row.enviado),
         envioecomAccountId: row.accountId,
         envioecomAccountName: await nameOf(row.tenantId, row.accountId),
+        yuryFozDebited: fozDebited.has(row.labelId),
         labelUrl: row.labelUrl,
         envioecomStatus: row.envioecomStatus,
         barcode: row.barcode,
@@ -249,6 +278,7 @@ router.get("/integrations/labels/pending-stock", async (req, res) => {
         envioecomAccountId: row.accountId,
         envioecomAccountName: await nameOf(row.tenantId, row.accountId),
         legacyFozExit: fozExited.has(row.id),
+        yuryFozDebited: fozDebited.has(row.id),
         labelUrl: row.labelUrl,
         envioecomStatus: row.envioecomStatus,
         barcode: row.barcode,
@@ -351,6 +381,7 @@ router.post("/integrations/labels/:labelId/stock-result", async (req, res) => {
         enviado: Boolean(pkg.enviado),
         envioecomAccountId: pkgAccountId,
         envioecomAccountName: await accountNames()(order.tenantId, pkgAccountId),
+        yuryFozDebited: (await yuryFozDebitedLabels([order.id])).has(pkg.id),
         labelUrl: pkg.labelUrl,
         envioecomStatus: pkg.envioecomStatus,
         barcode: pkg.barcode,
@@ -438,6 +469,7 @@ router.post("/integrations/labels/:labelId/stock-result", async (req, res) => {
       legacyFozExit: String(order.accountId || "").trim()
         ? (await legacyFozExitIds([order.id])).has(order.id)
         : false,
+      yuryFozDebited: (await yuryFozDebitedLabels([order.id])).has(order.id),
       labelUrl: order.labelUrl,
       envioecomStatus: order.envioecomStatus,
       barcode: order.barcode,
@@ -483,7 +515,7 @@ async function applyResult(
     source: LabelStockSource;
     orderId: string;
     tenantId: string | null;
-    write: (warehouse: YuryInventoryPool) => Promise<void>;
+    write: (warehouse: KaInventoryExitPool) => Promise<void>;
   },
 ): Promise<void> {
   const inspected = inspectLabelStock(input.source);
@@ -505,6 +537,27 @@ async function applyResult(
     res.status(404).json({ error: "LABEL_NOT_FOUND" });
     return;
   }
+  const payload = {
+    labelId: input.source.labelId,
+    result: input.result,
+    warehouse,
+  };
+  if (inspected.via === "foz" && input.result === "baixou_estoque") {
+    // A Yuri abateu o Fóz dela. Não mexe no Fóz da KA (inventoryExitedPools / reserva do pacote):
+    // o evento é o registro, então grava sem engolir erro.
+    await db.insert(orderEventsTable).values({
+      id: `oev_${randomBytes(8).toString("hex")}`,
+      orderId: input.orderId,
+      tenantId: String(input.tenantId || "").trim() || null,
+      action: "label_stock_exited",
+      actorType: "webhook",
+      actorUsername: "yury",
+      payload,
+      createdAt: new Date(),
+    });
+    res.json({ ok: true, result: input.result, alreadyApplied: false });
+    return;
+  }
   await input.write(warehouse);
   await addOrderEvent({
     orderId: input.orderId,
@@ -512,11 +565,7 @@ async function applyResult(
     action: input.result === "baixou_estoque" ? "label_stock_exited" : "label_stock_waived",
     actorType: "webhook",
     actorUsername: "yury",
-    payload: {
-      labelId: input.source.labelId,
-      result: input.result,
-      warehouse,
-    },
+    payload,
   });
   res.json({ ok: true, result: input.result, alreadyApplied: false });
 }
