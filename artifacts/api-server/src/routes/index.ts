@@ -48,6 +48,7 @@ import whatsappGroupsRouter from "./whatsapp-groups";
 import whatsappOutboundRouter from "./whatsapp-outbound";
 import shopeeRouteRouter from "./shopee-route";
 import labelStockSyncRouter from "./label-stock-sync";
+import proofOrderLookupRouter from "./proof-order-lookup";
 const router: IRouter = Router();
 
 router.use(healthRouter);
@@ -98,5 +99,6 @@ router.use(whatsappGroupsRouter);
 router.use(whatsappOutboundRouter);
 router.use(shopeeRouteRouter);
 router.use(labelStockSyncRouter);
+router.use(proofOrderLookupRouter);
 
 export default router;
