@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import crypto from "crypto";
-import { db, customerUsersTable, ordersTable, affiliatesTable } from "@workspace/db";
+import { db, customerUsersTable, customerWalletLedgerTable, ordersTable, affiliatesTable } from "@workspace/db";
 import { eq, sql, desc, inArray, and, asc, isNull, or } from "drizzle-orm";
 import {
   createCustomerSession,
@@ -356,6 +356,27 @@ router.get("/admin/customers", requireAdminAuth, async (req, res) => {
       affiliateCodeMap.set(row.userId, row.affiliateCode);
     }
 
+    // Saldo da carteira: só para quem já pode ver saldo (GET /admin/wallet/:userId exige acesso à loja toda).
+    // Uma consulta agrupada para todos os clientes, igual à soma de getWalletBalance.
+    const walletBalanceMap = new Map<string, number>();
+    if (adminScope.hasGlobalAccess && scopedCustomerIds.length > 0) {
+      const walletRows = await db
+        .select({
+          userId: customerWalletLedgerTable.userId,
+          total: sql<string>`COALESCE(SUM(${customerWalletLedgerTable.amount}), 0)`,
+        })
+        .from(customerWalletLedgerTable)
+        .where(eq(customerWalletLedgerTable.tenantId, adminScope.tenantId))
+        .groupBy(customerWalletLedgerTable.userId);
+      for (const row of walletRows) {
+        walletBalanceMap.set(row.userId, Math.round((Number(row.total) || 0) * 100) / 100);
+      }
+    }
+    const walletBalanceFor = (userId: string | null) => {
+      if (!adminScope.hasGlobalAccess) return undefined;
+      return userId ? walletBalanceMap.get(userId) ?? 0 : 0;
+    };
+
     const registeredEmailSet = new Set<string>();
 
     const registeredCustomers = scopedCustomers.map((c) => {
@@ -368,6 +389,7 @@ router.get("/admin/customers", requireAdminAuth, async (req, res) => {
         orderCount: stats?.orderCount ?? 0,
         affiliateCode: affiliateCodeMap.get(c.id) ?? null,
         hasAccount: true,
+        walletBalance: walletBalanceFor(c.id),
       };
     });
 
@@ -382,6 +404,7 @@ router.get("/admin/customers", requireAdminAuth, async (req, res) => {
         orderCount: Number(row.orderCount || 0),
         affiliateCode: null,
         hasAccount: false,
+        walletBalance: walletBalanceFor(null),
       }));
 
     const allCustomers = [...registeredCustomers, ...guestCustomers].sort((a, b) => {

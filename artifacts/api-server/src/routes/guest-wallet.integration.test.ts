@@ -243,9 +243,17 @@ test("admin credita convidado uma vez, isolado por loja, e o cliente consegue en
 
   const listed = await call("GET", "/api/admin/customers", TOKENS.primary);
   assert.equal(listed.status, 200);
-  const rows = listed.json.customers as Array<{ id: string; email: string; hasAccount: boolean }>;
+  const rows = listed.json.customers as Array<{ id: string; email: string; hasAccount: boolean; walletBalance?: number }>;
   const listedRow = rows.find((row) => row.email === EMAILS.loja);
   assert.equal(listedRow?.hasAccount, true);
+  assert.equal(listedRow?.walletBalance, 155);
+
+  // Vendedor não vê saldo da carteira (a mesma regra de GET /admin/wallet/:userId).
+  const sellerListed = await call("GET", "/api/admin/customers", TOKENS.seller);
+  assert.equal(sellerListed.status, 200);
+  for (const row of (sellerListed.json.customers || []) as Array<Record<string, unknown>>) {
+    assert.equal("walletBalance" in row, false);
+  }
   assert.equal(String(listedRow?.id || "").startsWith("guest:"), false);
 
   const blockedLogin = await call("POST", "/api/auth/login", "", {
