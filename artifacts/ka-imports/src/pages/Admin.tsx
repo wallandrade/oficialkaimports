@@ -1495,6 +1495,8 @@ interface CustomerUserRecord {
   orderCount: number; affiliateCode: string | null;
   phone?: string | null;
   hasAccount?: boolean;
+  // Só vem para admin com acesso à loja toda (mesma regra de ver o saldo no modal).
+  walletBalance?: number;
 }
 
 interface RecurringCustomerRecord {
@@ -19412,6 +19414,11 @@ function CustomersPanel({
     );
   }, [customers, search]);
 
+  const showWalletBalance = useMemo(
+    () => customers.some((c) => typeof c.walletBalance === "number"),
+    [customers],
+  );
+
   const closePasswordModal = () => {
     if (passwordSaving) return;
     setPasswordCustomer(null);
@@ -19611,6 +19618,9 @@ function CustomersPanel({
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Nome</th>
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">E-mail</th>
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Pedidos</th>
+                {showWalletBalance && (
+                  <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Saldo</th>
+                )}
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Cód. afiliado</th>
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Cadastro em</th>
                 <th className="text-left px-4 py-3 font-semibold text-muted-foreground whitespace-nowrap">Ações</th>
@@ -19636,6 +19646,21 @@ function CustomersPanel({
                       {c.orderCount}
                     </span>
                   </td>
+                  {showWalletBalance && (
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {typeof c.walletBalance === "number" ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${c.walletBalance > 0 ? "bg-green-100 text-green-700" : c.walletBalance < 0 ? "bg-red-100 text-red-700" : "bg-muted text-muted-foreground"}`}
+                          title="Saldo disponível na carteira do cliente"
+                        >
+                          <Wallet className="w-3 h-3" />
+                          {formatCurrency(c.walletBalance)}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-4 py-3">
                     {c.affiliateCode ? (
                       <span className="inline-block px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-mono font-semibold">{c.affiliateCode}</span>
