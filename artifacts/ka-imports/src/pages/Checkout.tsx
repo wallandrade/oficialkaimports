@@ -22,6 +22,7 @@ import { clearStoredFlashOffer, flashCheckoutFields } from "@/lib/flash-offer";
 import { getCheckoutSecurityHeaders } from "@/lib/checkout-security";
 import { getCustomerAuthHeaders, getCustomerToken } from "@/lib/customer-auth";
 import { formatCurrency, resolveActiveSellerWhatsApp } from "@/lib/utils";
+import { checkoutWhatsappExtraLines } from "@/lib/checkout-whatsapp-extra";
 import {
   fullInsuranceMixedRateLabel,
   insuranceLinesFromProducts,
@@ -1749,8 +1750,13 @@ export default function Checkout() {
             ? `Desconto${appliedCoupon?.code ? ` (${appliedCoupon.code})` : ""}: -${formatCurrency(discountAmount)}\n`
             : "") +
           (appliedAffiliateCredit > 0 ? `Saldo de comissão: -${formatCurrency(appliedAffiliateCredit)}\n` : "") +
-          `Total: ${formatCurrency(messageTotal)}\n\n` +
-          `Pode me enviar a chave PIX para pagamento?`;
+          `Total: ${formatCurrency(messageTotal)}\n` +
+          checkoutWhatsappExtraLines({
+            deliveryDays: carrierDeliveryDays,
+            // Na Ka o cadastro de Vendedores só tem o código, que é o nome usado no admin.
+            sellerName: (order as { sellerCode?: string | null }).sellerCode,
+          }) +
+          `\nPode me enviar a chave PIX para pagamento?`;
 
       const sellerWhatsApp = await resolveSellerWhatsAppStrict();
       if (!sellerWhatsApp) {
