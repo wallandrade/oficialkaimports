@@ -244,6 +244,52 @@ async function applyMatch(match: ReturnType<typeof pickChaveDepositMatches>[numb
   return true;
 }
 
+export type BancoMcpReadResult =
+  | { ok: true; transactions: unknown[]; truncated: boolean }
+  | { ok: false; reason: string; retryAfterSeconds: number | null };
+
+/**
+ * Só LÊ os Pix que o Banco MCP já tem na conta Inter, de `window.from` a
+ * `window.to` (dias de São Paulo). Não grava nada e não pede busca nova ao
+ * Inter. Usado pela aba Conciliação PIX (pix-reconciliation-store.ts).
+ */
+export async function readBancoMcpTransactions(
+  config: BancoMcpConfig,
+  window: { from: string; to: string },
+  options: { post?: BancoMcpPost } = {},
+): Promise<BancoMcpReadResult> {
+  const post = options.post ?? bancoMcpPoster(config);
+  try {
+    const accountId = await resolveAccount(post, config);
+    if (!accountId) return { ok: false, reason: "account_not_chosen", retryAfterSeconds: null };
+    const all: unknown[] = [];
+    let truncated = false;
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const body = await post("/transactions/list", {
+        account_id: accountId,
+        from: window.from,
+        to: window.to,
+        page,
+        page_size: PAGE_SIZE,
+        detail: "raw",
+      });
+      all.push(...bancoMcpResults(body));
+      const total = bancoMcpTotalPages(body);
+      if (page >= total) break;
+      if (page === MAX_PAGES) truncated = true;
+    }
+    return { ok: true, transactions: all, truncated };
+  } catch (err) {
+    if (err instanceof BancoMcpError && (err.status === 401 || err.status === 403)) cachedAccountId = null;
+    syncLog({ result: "read_failed", from: "conciliacao", ...errorInfo(err) });
+    return {
+      ok: false,
+      reason: err instanceof BancoMcpError ? `api_${err.status || err.code}` : "error",
+      retryAfterSeconds: err instanceof BancoMcpError ? err.retryAfterSeconds : null,
+    };
+  }
+}
+
 /** Só pra testes. */
 export function resetBancoMcpAccountCache(): void {
   cachedAccountId = null;
