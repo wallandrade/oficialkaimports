@@ -1439,6 +1439,10 @@ export default function Checkout() {
         pixCode?: string;
         pixBase64?: string;
         pixImage?: string;
+        /** Pix pela chave da loja: valor exato, com o desconto de identificação. */
+        pixAmount?: number;
+        pixUniqueCents?: number | null;
+        orderNumber?: number | null;
         expiresAt?: string;
         coveredByAffiliateCredit?: boolean;
         affiliateCreditUsed?: number;
@@ -1523,6 +1527,8 @@ export default function Checkout() {
           pixCode:       result.pixCode,
           pixBase64:     result.pixBase64,
           pixImage:      result.pixImage,
+          pixAmount:     typeof result.pixAmount === "number" ? result.pixAmount : undefined,
+          orderNumber:   typeof result.orderNumber === "number" ? result.orderNumber : null,
           orderId,
         })
       );
@@ -1574,7 +1580,10 @@ export default function Checkout() {
           subtotal,
           discountAmount:  discountAmount > 0 ? discountAmount : 0,
           couponCode:      appliedCoupon?.code || "",
-          total,
+          // Pix pela chave da loja: o valor final já vem com o desconto de identificação (centavos, com sinal).
+          total:           typeof result.pixAmount === "number" ? result.pixAmount : total,
+          pixUniqueCents:  typeof result.pixUniqueCents === "number" ? result.pixUniqueCents : 0,
+          orderNumber:     typeof result.orderNumber === "number" ? result.orderNumber : null,
         })
       );
       clearStoredFlashOffer();

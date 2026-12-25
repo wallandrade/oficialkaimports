@@ -17,6 +17,7 @@ export type OrderHistoryEvent = {
 const ACTION_LABELS: Record<string, string> = {
   created: "Pedido criado",
   marked_paid: "Marcou como pago",
+  bank_deposit_confirmed: "Depósito confirmado 100% (Pix pela chave, lido no Inter)",
   cancelled: "Cancelou o pedido",
   status_changed: "Alterou o status",
   edited: "Editou o pedido",
