@@ -426,7 +426,7 @@ export function buildPixReconciliation(input: PixReconInput): PixReconResult {
   const exactOwnLineIds = new Set<string>();
   for (const order of openOrders) {
     for (const line of freeLines) {
-      if (isExactOwn(order, line) && inOrderWindow(order, line)) exactOwnLineIds.add(line.id);
+      if (ownsLine(order, line) && inOrderWindow(order, line)) exactOwnLineIds.add(line.id);
     }
   }
 
@@ -474,9 +474,9 @@ export function buildPixReconciliation(input: PixReconInput): PixReconResult {
 
   const unidentified: PixReconUnidentified[] = freeLines
     .filter((line) => inPeriod(line.postedDate, input.fromYmd, input.toYmd))
-    // Um Pix exato que sobrou (o pedido já mostra outro) aparece aqui, se não
-    // tiver o nome ou o CPF de um cliente com pedido aberto.
-    .filter((line) => !usedAsSuggestion.has(line.id))
+    // Pix que é de um pedido (valor exato, ou o que completa um depósito)
+    // fica com ele; o pedido diz quantos são.
+    .filter((line) => !usedAsSuggestion.has(line.id) && !exactOwnLineIds.has(line.id))
     .filter((line) => !possibleForSomeOrder(line))
     // Centavos pares: Pix pela chave da Yuri na mesma conta.
     .filter((line) => pixAmountMatchesParity(line.amountCents))
@@ -520,6 +520,21 @@ function isSettledOrder(order: PixReconOrder, duplicates: Map<string, string>): 
   return false;
 }
 
+/**
+ * Pedido com depósito gravado de valor diferente: o Pix do cliente (nome ou
+ * CPF) com exatamente o que falta é deste pedido.
+ */
+function completesDeposit(order: PixReconOrder, line: PixReconLine): boolean {
+  if (!hasDoneDeposit(order) || order.bankDepositAmountCents == null) return false;
+  const missing = order.totalCents - order.bankDepositAmountCents;
+  return missing > 0 && line.amountCents === missing && payerIsClient(order, line);
+}
+
+/** Pix que fica reservado pra este pedido: o exato ou o que completa o depósito. */
+function ownsLine(order: PixReconOrder, line: PixReconLine): boolean {
+  return isExactOwn(order, line) || completesDeposit(order, line);
+}
+
 /** Pix com o valor exato e que é deste pedido: nome do cliente, ou Pix pela chave com centavos de identificação. */
 function isExactOwn(order: PixReconOrder, line: PixReconLine): boolean {
   if (line.amountCents !== order.totalCents) return false;
@@ -531,12 +546,21 @@ function isExactOwn(order: PixReconOrder, line: PixReconLine): boolean {
  * Pix com o nome/CPF de OUTRO cliente com pedido na janela (ou que é o Pix
  * exato de outro pedido): é desse pedido, não serve de terceiro aqui.
  */
+/** O Pix é o exato (ou o que completa o depósito) de OUTRO pedido. */
+function exactOwnOfOther(
+  order: PixReconOrder,
+  line: PixReconLine,
+  ctx: { exactOwnLineIds: Set<string>; inOrderWindow: (order: PixReconOrder, line: PixReconLine) => boolean },
+): boolean {
+  return ctx.exactOwnLineIds.has(line.id) && !(ownsLine(order, line) && ctx.inOrderWindow(order, line));
+}
+
 function ownedByOtherOrderFor(
   order: PixReconOrder,
   line: PixReconLine,
   ctx: { exactOwnLineIds: Set<string>; openOrders: PixReconOrder[]; inOrderWindow: (order: PixReconOrder, line: PixReconLine) => boolean },
 ): boolean {
-  if (ctx.exactOwnLineIds.has(line.id) && !(isExactOwn(order, line) && ctx.inOrderWindow(order, line))) return true;
+  if (exactOwnOfOther(order, line, ctx)) return true;
   return ctx.openOrders.some((other) => other.id !== order.id && ctx.inOrderWindow(other, line) && payerIsClient(other, line));
 }
 
@@ -582,17 +606,24 @@ function classifyOrder(
     if (order.bankDepositAmountCents != null && order.bankDepositAmountCents !== order.totalCents) {
       // Pode faltar (ou sobrar) um Pix: o Pix livre do cliente (nome ou CPF)
       // aparece neste pedido, senão some da tela.
+      // Outro pedido do mesmo cliente não tira o Pix daqui; só o Pix que é
+      // exato de outro pedido fica com ele.
       const extra = candidates
-        .filter((l) => payerIsClient(order, l) && !ownedByOtherOrderFor(order, l, ctx))
+        .filter((l) => (ownsLine(order, l) || payerIsClient(order, l)) && !exactOwnOfOther(order, l, ctx))
         .sort((a, b) => b.amountCents - a.amountCents);
-      const missing = order.totalCents - order.bankDepositAmountCents;
-      const pick = extra.find((l) => l.amountCents === missing) ?? extra[0];
+      const pick = extra.find((l) => completesDeposit(order, l))
+        ?? extra.find((l) => isExactOwn(order, l))
+        ?? extra[0];
       if (pick) {
         const sum = order.bankDepositAmountCents + pick.amountCents;
-        const more = extra.length > 1 ? ` (e mais ${extra.length - 1} Pix com ${matchedBy(order, pick)} do cliente)` : "";
+        const more = extra.length > 1 ? ` (há mais ${extra.length - 1} Pix deste cliente ou deste valor)` : "";
+        const whose = payerIsClient(order, pick) ? `com ${matchedBy(order, pick)} do cliente` : "com o valor exato do pedido";
+        const tail = pick.amountCents === order.totalCents
+          ? ": o depósito gravado não é esse"
+          : sum === order.totalCents ? ": somados dão o valor do pedido" : `: somados dão ${brl(sum)}`;
         return {
           status: "divergente",
-          reason: `Depósito gravado de ${brl(order.bankDepositAmountCents)} e mais um Pix de ${brl(pick.amountCents)} com ${matchedBy(order, pick)} do cliente${sum === order.totalCents ? ": somados dão o valor do pedido" : `: somados dão ${brl(sum)}`}${more}`,
+          reason: `Depósito gravado de ${brl(order.bankDepositAmountCents)} e mais um Pix de ${brl(pick.amountCents)} ${whose}${tail}${more}`,
           line: lineView(pick),
           suggestionLineIds: [pick.id],
         };
@@ -625,7 +656,9 @@ function classifyOrder(
     return {
       status: "divergente",
       reason: exact.length > 1
-        ? (by ? `Há mais de um Pix com ${by} e o valor do pedido: a loja não confirma sozinha` : "Há mais de um Pix com o valor exato do pedido: a loja não confirma sozinha")
+        ? (by
+          ? `Há ${exact.length} Pix com o valor do pedido (um com ${by} do cliente): a loja não confirma sozinha`
+          : `Há ${exact.length} Pix com o valor exato do pedido: a loja não confirma sozinha`)
         : (by ? `Pix com ${by} e o valor do pedido no extrato, ainda sem confirmação automática` : "Pix com o valor exato do pedido no extrato, ainda sem confirmação automática"),
       line: lineView(shown),
       suggestionLineIds: [shown.id],

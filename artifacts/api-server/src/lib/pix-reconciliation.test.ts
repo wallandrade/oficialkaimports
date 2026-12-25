@@ -467,6 +467,33 @@ test("vários Pix exatos no Pix pela chave: mostra o do nome do cliente; o outro
   }));
   assert.equal(r.items[0]!.status, "divergente");
   assert.equal(r.items[0]!.line?.payerName, "MARIA SILVA");
-  assert.match(r.items[0]!.reason, /mais de um Pix com o nome/);
-  assert.deepEqual(r.unidentified.map((u) => u.lineId), ["bmcp:a"]);
+  assert.match(r.items[0]!.reason, /Há 2 Pix com o valor do pedido \(um com o nome do cliente\)/);
+  // O outro Pix exato é deste pedido (centavos de identificação): não vira "sem pedido".
+  assert.equal(r.unidentified.length, 0);
+});
+
+test("depósito com valor diferente: outro pedido do mesmo cliente não leva o Pix que completa", () => {
+  const r = buildPixReconciliation(base({
+    orders: [
+      order({ id: "o1", totalCents: 5000, createdAt: "2026-12-22T13:00:00.000Z" }),
+      order({ id: "o2", totalCents: 10000, createdAt: "2026-12-23T13:00:00.000Z", bankDepositMatchStatus: "ok", bankDepositFitid: "OFX1", bankDepositAmountCents: 6000 }),
+    ],
+    lines: [line({ id: "a", amountCents: 4000 })],
+    applied: [deposit({ orderId: "o2", fitid: "OFX1", amountCents: 6000, payerName: "OUTRO PAGADOR" })],
+  }));
+  const byId = new Map(r.items.map((i) => [i.orderId, i]));
+  assert.equal(byId.get("o2")!.line?.amountCents, 4000);
+  assert.match(byId.get("o2")!.reason, /somados dão o valor do pedido/);
+  assert.equal(byId.get("o1")!.status, "pendente");
+});
+
+test("depósito com valor diferente e Pix exato pela chave: o Pix aparece no pedido, não em não identificados", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 7001, isPixChave: true, hasUniqueCents: true, bankDepositMatchStatus: "ok", bankDepositFitid: "OFX1", bankDepositAmountCents: 5000 })],
+    lines: [line({ id: "a", amountCents: 7001, payerName: "JOAO PEREIRA" })],
+    applied: [deposit({ orderId: "o1", fitid: "OFX1", amountCents: 5000, payerName: "OUTRO PAGADOR" })],
+  }));
+  assert.equal(r.items[0]!.line?.amountCents, 7001);
+  assert.match(r.items[0]!.reason, /com o valor exato do pedido: o depósito gravado não é esse/);
+  assert.equal(r.unidentified.length, 0);
 });
