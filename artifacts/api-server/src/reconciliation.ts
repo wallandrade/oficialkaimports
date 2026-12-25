@@ -13,6 +13,7 @@
 import { db, motoboyDeliveryReservationsTable, ordersTable, customChargesTable } from "@workspace/db";
 import { eq, or, lt, and } from "drizzle-orm";
 import { broadcastNotification } from "./routes/notifications";
+import { pixChaveDepositFound } from "./lib/pix-chave";
 
 const INTERVAL_MS      = 60 * 60 * 1000; // 1 hour
 const EXPIRY_THRESHOLD = 24 * 60 * 60 * 1000; // 24 hours
@@ -21,8 +22,15 @@ async function expireStaleOrders(): Promise<void> {
   try {
     const cutoff = new Date(Date.now() - EXPIRY_THRESHOLD);
 
-    const expired = await db
-      .select({ id: ordersTable.id, tenantId: ordersTable.tenantId })
+    const stale = await db
+      .select({
+        id: ordersTable.id,
+        tenantId: ordersTable.tenantId,
+        status: ordersTable.status,
+        transactionId: ordersTable.transactionId,
+        bankDepositMatchStatus: ordersTable.bankDepositMatchStatus,
+        bankDepositFitid: ordersTable.bankDepositFitid,
+      })
       .from(ordersTable)
       .where(
         and(
@@ -30,6 +38,9 @@ async function expireStaleOrders(): Promise<void> {
           lt(ordersTable.createdAt, cutoff)
         )
       );
+    // Pix pela chave da loja cujo Pix já chegou (depósito confirmado) espera
+    // o vendedor marcar como pago: não cancela sozinho.
+    const expired = stale.filter((row) => !pixChaveDepositFound(row));
 
     if (expired.length === 0) return;
 

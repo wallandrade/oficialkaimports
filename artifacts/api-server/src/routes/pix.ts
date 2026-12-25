@@ -28,6 +28,8 @@ import { scheduleOrderPaidWhatsapp } from "../lib/whatsapp-n8n";
 import { DEFAULT_TENANT_ID, requirePublicTenantId } from "../lib/tenant-context";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { allocateOrderLogistics } from "../lib/order-logistics";
+import { isPixChaveTransactionId, pixChaveDepositFound } from "../lib/pix-chave";
+import { qrSvgDataUrl } from "../lib/qr-code";
 
 const router: IRouter = Router();
 
@@ -103,10 +105,42 @@ router.post("/pix/generate", async (req, res) => {
         clientEmail: ordersTable.clientEmail,
         clientPhone: ordersTable.clientPhone,
         clientDocument: ordersTable.clientDocument,
+        pixCode: ordersTable.pixCode,
       })
       .from(ordersTable)
       .where(and(eq(ordersTable.id, orderId), eq(ordersTable.tenantId, tenantId)))
       .limit(1);
+    // Pix pela chave da loja: o código não vence nem muda de valor. Devolve o
+    // mesmo (com os mesmos centavos), sem gerar cobrança no gateway. Só para
+    // quem mostra o Pix atual do pedido.
+    if (order && isPixChaveTransactionId(order.transactionId)) {
+      if (typeof previousTransactionId !== "string" || previousTransactionId !== order.transactionId) {
+        res.status(403).json({ error: "PIX_REGENERATE_FORBIDDEN", message: "Abra a página do PIX deste pedido para gerar um novo código." });
+        return;
+      }
+      if (order.status === "paid" || order.status === "completed") {
+        res.status(409).json({ error: "ALREADY_PAID", message: "Este pedido já está pago." });
+        return;
+      }
+      if (order.status === "cancelled" || !order.pixCode) {
+        res.status(409).json({ error: "ORDER_CLOSED", message: "Este pedido não está mais aguardando pagamento." });
+        return;
+      }
+      const pixAmount = Number(order.total);
+      res.json({
+        transactionId: order.transactionId,
+        status: "PENDING",
+        gatewayProvider: "chave",
+        pixCode: order.pixCode,
+        pixBase64: qrSvgDataUrl(order.pixCode),
+        pixImage: "",
+        pixAmount: Number.isFinite(pixAmount) ? pixAmount : null,
+        expiresAt: new Date(Date.now() + PIX_DURATION_MS).toISOString(),
+        orderId,
+        receiptUrl: null,
+      });
+      return;
+    }
     const chargeDecision = regeneratePixChargeDecision({
       orderFound: Boolean(order),
       orderStatus: order?.status || "",
@@ -245,6 +279,8 @@ router.get("/pix/status/:transactionId", async (req, res) => {
         status: ordersTable.status,
         total: ordersTable.total,
         updatedAt: ordersTable.updatedAt,
+        bankDepositMatchStatus: ordersTable.bankDepositMatchStatus,
+        bankDepositFitid: ordersTable.bankDepositFitid,
       })
       .from(ordersTable)
       .where(and(eq(ordersTable.transactionId, transactionId), eq(ordersTable.tenantId, tenantId)))
@@ -296,6 +332,11 @@ router.get("/pix/status/:transactionId", async (req, res) => {
       transactionId,
       status,
       paidAt: null,
+      // Pix pela chave: o Pix já foi achado no extrato; o pagamento ainda é
+      // confirmado à mão. Só para transactionId "chave_…".
+      ...(isPixChaveTransactionId(transactionId)
+        ? { depositFound: pixChaveDepositFound(row ? { ...row, transactionId } : null) }
+        : {}),
     });
   } catch (err) {
     console.error("[PIX] status error:", err);
@@ -335,6 +376,10 @@ router.post("/pix/callback/:token", async (req, res) => {
     const row = existing[0];
     if (!row?.transactionId) {
       res.status(404).json({ ok: false, error: "not_found" });
+      return;
+    }
+    if (isPixChaveTransactionId(row.transactionId)) {
+      res.json({ ok: true, ignored: "pix_chave_manual" });
       return;
     }
 

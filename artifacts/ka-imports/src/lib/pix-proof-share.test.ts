@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { PROOF_MAX_BYTES, orderDisplayRef, pixAdjustmentLine, pixPaidMessage, proofFileProblem, proofMessageTail, proofSendMode, storedPaidOrder } from "./pix-proof-share";
+
+const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
+
+const order = {
+  clientName: "Cliente Teste",
+  clientPhone: "11999999999",
+  clientEmail: "cliente@example.com",
+  clientDocument: "000.000.000-00",
+  address: { street: "Rua A", number: "10", complement: "", neighborhood: "Centro", city: "Cidade", state: "SP", cep: "00000-000" },
+  products: [{ name: "Produto", quantity: 2, price: 50 }],
+  shippingType: "PAC",
+  shippingCost: 0,
+  includeInsurance: false,
+  insuranceAmount: 0,
+  subtotal: 100,
+  discountAmount: 15,
+  couponCode: "",
+  total: 84.29,
+  pixUniqueCents: -71,
+  orderNumber: 3756,
+  orderRef: "3756",
+  orderId: "9a590f6f07c3b4ec",
+};
+
+test("comprovante: foto ou PDF até 10 MB", () => {
+  assert.equal(proofFileProblem({ type: "image/jpeg", size: 200_000 }), null);
+  assert.equal(proofFileProblem({ type: "image/png", size: PROOF_MAX_BYTES }), null);
+  assert.equal(proofFileProblem({ type: "application/pdf", size: 50_000 }), null);
+  assert.match(String(proofFileProblem(null)), /Escolha/);
+  assert.match(String(proofFileProblem({ type: "text/html", size: 10 })), /foto ou um PDF/);
+  assert.match(String(proofFileProblem({ type: "", size: 10 })), /foto ou um PDF/);
+  assert.match(String(proofFileProblem({ type: "image/jpeg", size: 0 })), /vazio/);
+  assert.match(String(proofFileProblem({ type: "image/jpeg", size: PROOF_MAX_BYTES + 1 })), /10 MB/);
+});
+
+test("com arquivo e celular que compartilha arquivo: vai pelo menu de compartilhar", () => {
+  assert.equal(proofSendMode({ hasFile: true, canShareFiles: true }), "share");
+  assert.equal(proofSendMode({ hasFile: true, canShareFiles: false }), "chat");
+  assert.equal(proofSendMode({ hasFile: false, canShareFiles: true }), "chat");
+  assert.match(proofMessageTail("share"), /em anexo/);
+  assert.match(proofMessageTail("chat"), /aqui na conversa/);
+});
+
+test("mensagem do pedido: mesma de antes, com centavos e total", () => {
+  const msg = pixPaidMessage(order, "3750", brl, proofMessageTail("share"));
+  assert.match(msg, /Pagamento PIX Realizado/);
+  assert.match(msg, /\*Nº do Pedido:\* 3756\n/, "número do pedido do admin, não o código longo");
+  assert.doesNotMatch(msg, /9a590f6f07c3b4ec/);
+  assert.match(msg, /2x Produto — R\$ 100,00/);
+  assert.match(msg, /\*Desconto:\* -R\$ 15,00/);
+  assert.match(msg, /Desconto de identificação do Pix:\* -R\$ 0,71/);
+  assert.match(msg, /\*Total Pago:\* R\$ 84,29/);
+  assert.ok(msg.endsWith("Segue o comprovante do Pix em anexo."));
+});
+
+test("sem os dados do pedido no aparelho: manda só o número", () => {
+  const msg = pixPaidMessage(null, orderDisplayRef({ orderNumber: 3756, orderId: "9a590f6f07c3b4ec" }), brl, proofMessageTail("chat"));
+  assert.match(msg, /\*Pedido:\* 3756\n/);
+  assert.ok(msg.endsWith("Vou enviar o comprovante do Pix aqui na conversa."));
+  assert.doesNotMatch(pixPaidMessage(null, null, brl), /Pedido:/);
+});
+
+test("pedido salvo no aparelho: só usa se for o mesmo pedido", () => {
+  const raw = JSON.stringify(order);
+  assert.equal(storedPaidOrder(raw, "9a590f6f07c3b4ec")?.orderNumber, 3756);
+  assert.equal(storedPaidOrder(raw, null)?.orderNumber, 3756);
+  assert.equal(storedPaidOrder(raw, "outro-id"), null, "outro pedido: não mistura os dados");
+  assert.equal(storedPaidOrder("{bad", "9a590f6f07c3b4ec"), null);
+  assert.equal(storedPaidOrder(null, "9a590f6f07c3b4ec"), null);
+  assert.equal(storedPaidOrder(JSON.stringify({ orderId: "9a590f6f07c3b4ec" }), "9a590f6f07c3b4ec"), null);
+});
+
+test("número do pedido: o do admin; o código longo só se não houver número", () => {
+  assert.equal(orderDisplayRef({ orderNumber: 3756, orderRef: "3756", orderId: "9a590f6f07c3b4ec" }), "3756");
+  assert.equal(orderDisplayRef({ orderNumber: null, orderRef: "3756", orderId: "9a590f6f07c3b4ec" }), "3756");
+  assert.equal(orderDisplayRef({ orderNumber: null, orderRef: null, orderId: "9a590f6f07c3b4ec" }), "9a590f6f07c3b4ec");
+  assert.equal(orderDisplayRef(null), null);
+});
+
+test("linha do ajuste: desconto com menos, primeiros pedidos com mais", () => {
+  assert.equal(pixAdjustmentLine(-71, brl), "*Desconto de identificação do Pix:* -R$ 0,71\n");
+  assert.equal(pixAdjustmentLine(37, brl), "*Centavos de identificação do Pix:* +R$ 0,37\n");
+  assert.equal(pixAdjustmentLine(0, brl), "");
+  assert.equal(pixAdjustmentLine(undefined, brl), "");
+  assert.equal(pixAdjustmentLine(-150, brl), "");
+});

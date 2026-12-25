@@ -1,0 +1,465 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+
+import {
+  brCodeCrcOk,
+  brCodeText,
+  buildStaticPixBrCode,
+  crc16Ccitt,
+  normalizePixKey,
+  parseBrCode,
+  pixStaticConfigFromEnv,
+  pixTxid,
+  type PixStaticConfig,
+} from "./pix-brcode";
+import {
+  PIX_CHAVE_TX_PREFIX,
+  centsToMoneyString,
+  isPixChaveTransactionId,
+  newPixChaveTransactionId,
+  orderPixUniqueCents,
+  parseChaveEnabledSetting,
+  pickUniqueCents,
+  pixAmountMatchesParity,
+  pixChaveAllowedTenants,
+  pixChaveDepositFound,
+  totalWithPixUniqueCents,
+} from "./pix-chave";
+import { issueChavePixWithConn, namedLockAcquired, UNIQUE_CENTS_LOCK, type ChaveConn } from "./pix-chave-issue";
+import { pickChaveDepositMatches, type ChaveDepositOrder } from "./pix-chave-deposits";
+import {
+  bancoMcpAccounts,
+  bancoMcpBackoffMs,
+  bancoMcpConfig,
+  bancoMcpCreditsFromTransactions,
+  bancoMcpReadWindow,
+  bancoMcpTransactionToCredit,
+  pickInterAccount,
+  type BancoMcpCredit,
+} from "./banco-mcp-pix";
+import { isManualInterDepositOrder } from "./bank-deposit-manual";
+import { mysqlRows } from "./mysql-rows";
+import { encodeQr, qrSvgDataUrl } from "./qr-code";
+
+// Chave aleatória de exemplo do manual do Banco Central (não é de ninguém).
+const CONFIG: PixStaticConfig = {
+  key: "123e4567-e12b-12d1-a456-426655440000",
+  keyType: "evp",
+  merchantName: "FULANO DE TAL",
+  merchantCity: "SAO PAULO",
+};
+
+// ── BR Code (igual ao da Yuri) ─────────────────────────────────────────────
+test("CRC16 bate com o exemplo do manual do Banco Central", () => {
+  const prefix = "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***6304";
+  assert.equal(crc16Ccitt(prefix), "1D3D");
+});
+
+test("copia e cola leva chave, valor exato, nome, cidade e txid", () => {
+  const code = buildStaticPixBrCode({ config: CONFIG, amountCents: 22037, txid: "YI1042" });
+  assert.equal(
+    code,
+    "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865406220.375802BR5913FULANO DE TAL6009SAO PAULO62100506YI10426304040B",
+  );
+  // Sem txid próprio: "***", o padrão do Banco Central para QR estático.
+  assert.equal(
+    buildStaticPixBrCode({ config: CONFIG, amountCents: 22037, txid: "***" }),
+    "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865406220.375802BR5913FULANO DE TAL6009SAO PAULO62070503***63046412",
+  );
+  assert.ok(brCodeCrcOk(code));
+  const fields = Object.fromEntries(parseBrCode(code).map((f) => [f.id, f.value]));
+  assert.equal(fields["54"], "220.37");
+  assert.equal(fields["53"], "986");
+  assert.equal(fields["59"], "FULANO DE TAL");
+  assert.equal(fields["60"], "SAO PAULO");
+  assert.equal(fields["26"], "0014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-426655440000");
+});
+
+test("valor sempre com 2 casas e ponto", () => {
+  const fields = (cents: number) => Object.fromEntries(parseBrCode(buildStaticPixBrCode({ config: CONFIG, amountCents: cents })).map((f) => [f.id, f.value]));
+  assert.equal(fields(1)["54"], "0.01");
+  assert.equal(fields(100)["54"], "1.00");
+  assert.equal(fields(150005)["54"], "1500.05");
+  assert.throws(() => buildStaticPixBrCode({ config: CONFIG, amountCents: 0 }));
+  assert.throws(() => buildStaticPixBrCode({ config: CONFIG, amountCents: -5 }));
+});
+
+test("CRC errado ou código mexido é recusado", () => {
+  const code = buildStaticPixBrCode({ config: CONFIG, amountCents: 22037, txid: "YI1042" });
+  assert.equal(brCodeCrcOk(code.replace("220.37", "220.38")), false);
+  assert.equal(brCodeCrcOk(`${code.slice(0, -4)}0000`), false);
+});
+
+test("chave Pix: tipos aceitos e normalizados", () => {
+  assert.deepEqual(normalizePixKey("123.456.789-09"), { key: "12345678909", type: "cpf" });
+  assert.deepEqual(normalizePixKey("12.345.678/0001-90"), { key: "12345678000190", type: "cnpj" });
+  assert.deepEqual(normalizePixKey("Loja@Exemplo.com"), { key: "loja@exemplo.com", type: "email" });
+  assert.deepEqual(normalizePixKey("+55 (11) 91234-5678"), { key: "+5511912345678", type: "phone" });
+  assert.deepEqual(normalizePixKey("123E4567-E12B-12D1-A456-426655440000"), { key: "123e4567-e12b-12d1-a456-426655440000", type: "evp" });
+  assert.equal(normalizePixKey(""), null);
+  assert.equal(normalizePixKey("abc"), null);
+  assert.equal(normalizePixKey("+1 555 123 4567"), null);
+});
+
+test("nome e cidade sem acento, maiúsculas e no tamanho do padrão", () => {
+  assert.equal(brCodeText("João da Conceição Ltda.", 25), "JOAO DA CONCEICAO LTDA");
+  assert.equal(brCodeText("Foz do Iguaçu", 15), "FOZ DO IGUACU");
+  assert.equal(brCodeText("Uma cidade com nome enorme", 15), "UMA CIDADE COM");
+});
+
+test("sem chave, nome ou cidade no ambiente, fica desligado", () => {
+  assert.equal(pixStaticConfigFromEnv({}), null);
+  assert.equal(pixStaticConfigFromEnv({ PIX_CHAVE: "loja@exemplo.com", PIX_CHAVE_NOME: "Loja" }), null);
+  assert.equal(pixStaticConfigFromEnv({ PIX_CHAVE: "nada", PIX_CHAVE_NOME: "Loja", PIX_CHAVE_CIDADE: "Sao Paulo" }), null);
+  assert.deepEqual(
+    pixStaticConfigFromEnv({ PIX_CHAVE: "loja@exemplo.com", PIX_CHAVE_NOME: "Loja Ação", PIX_CHAVE_CIDADE: "São Paulo" }),
+    { key: "loja@exemplo.com", keyType: "email", merchantName: "LOJA ACAO", merchantCity: "SAO PAULO" },
+  );
+});
+
+test("txid só com letras e números, até 25", () => {
+  assert.equal(pixTxid("YI-10_42"), "YI1042");
+  assert.equal(pixTxid(""), "***");
+  assert.equal(pixTxid("A".repeat(40)).length, 25);
+  assert.equal(pixTxid("***"), "***");
+});
+
+// ── QR Code ────────────────────────────────────────────────────────────────
+
+test("QR do copia e cola: versão, máscara e módulos conferidos com leitor externo", () => {
+  // A matriz abaixo foi conferida contra a biblioteca qrcode (Python) com a
+  // mesma versão/máscara e lida de volta com zxing-cpp.
+  const code = buildStaticPixBrCode({ config: CONFIG, amountCents: 22037, txid: "***" });
+  const qr = encodeQr(code);
+  assert.equal(qr.version, 8);
+  assert.equal(qr.size, 49);
+  assert.equal(qr.mask, 2);
+  const hash = crypto.createHash("sha256").update(qr.modules.map((r) => r.map((b) => (b ? "1" : "0")).join("")).join("\n")).digest("hex");
+  assert.equal(hash, "ff84b30e0f89f41e5d5c8fac50105fb8fef6aa5182576107ccb1841ae450847b");
+});
+
+test("QR vira imagem SVG pronta para a tela do Pix", () => {
+  const url = qrSvgDataUrl("teste");
+  assert.ok(url.startsWith("data:image/svg+xml;base64,"));
+  const svg = Buffer.from(url.split(",")[1]!, "base64").toString("utf8");
+  assert.ok(svg.startsWith("<svg"));
+  assert.ok(svg.includes("viewBox=\"0 0 29 29\""));
+});
+
+// ── Centavos únicos: metade ímpar é da Ka, par é da Yuri ───────────────────
+
+test("valor final da Ka sempre com centavos ímpares; nunca repete outro pedido", () => {
+  const taken = [21999, 21997, 21995];
+  for (let i = 0; i < 300; i++) {
+    const d = pickUniqueCents(22000, taken)!;
+    assert.ok(d >= 1 && d <= 99);
+    const final = 22000 - d;
+    assert.equal(final % 2, 1, "centavos ímpares");
+    assert.ok(!taken.includes(final));
+  }
+  for (let i = 0; i < 300; i++) {
+    const final = 22001 - pickUniqueCents(22001, [])!;
+    assert.equal(final % 2, 1, "base ímpar: desconto par, final ímpar");
+  }
+});
+
+test("só metade dos centavos está livre; sem nenhum livre, sai sem desconto (null)", () => {
+  const oddFinals = Array.from({ length: 50 }, (_, i) => 21999 - 2 * i);
+  assert.equal(pickUniqueCents(22000, oddFinals), null);
+  assert.equal(pickUniqueCents(22000, oddFinals.slice(1)), 1);
+  // Valores pares (da Yuri) ocupados não tiram nada da Ka.
+  const evenFinals = Array.from({ length: 49 }, (_, i) => 21998 - 2 * i);
+  assert.notEqual(pickUniqueCents(22000, evenFinals), null);
+  assert.equal(pickUniqueCents(0, []), null);
+});
+
+test("pedido abaixo de R$ 1 nunca fica em zero", () => {
+  assert.equal(pickUniqueCents(1, []), null, "R$ 0,01: sem desconto");
+  assert.equal(pickUniqueCents(2, [], () => 0), 1, "R$ 0,02 vira R$ 0,01");
+  assert.equal(pickUniqueCents(3, []), 2, "R$ 0,03 vira R$ 0,01 (R$ 0,02 é par, da Yuri)");
+  for (let i = 0; i < 200; i++) {
+    const d = pickUniqueCents(50, [])!;
+    assert.ok(d >= 1 && d <= 49);
+    assert.equal((50 - d) % 2, 1);
+  }
+});
+
+test("sorteio usa só os livres", () => {
+  assert.equal(pickUniqueCents(10000, [9999], () => 0), 3);
+  assert.equal(pickUniqueCents(10000, [], () => 49), 99);
+  assert.equal(centsToMoneyString(22037), "220.37");
+  assert.equal(centsToMoneyString(5), "0.05");
+});
+
+test("paridade: ímpar é da Ka, par é da Yuri", () => {
+  assert.equal(pixAmountMatchesParity(8429), true);
+  assert.equal(pixAmountMatchesParity(8430), false);
+  assert.equal(pixAmountMatchesParity(8430, "even"), true);
+  assert.equal(pixAmountMatchesParity(0), false);
+  assert.equal(pixAmountMatchesParity(-3), false);
+});
+
+test("pedido de Pix pela chave: transactionId, centavos e toggle", () => {
+  const tx = newPixChaveTransactionId();
+  assert.ok(tx.startsWith(PIX_CHAVE_TX_PREFIX));
+  assert.ok(isPixChaveTransactionId(tx));
+  assert.equal(isPixChaveTransactionId("dep_123"), false);
+  assert.equal(isPixChaveTransactionId(null), false);
+  assert.equal(orderPixUniqueCents({ pixUniqueCents: -71 }), -71);
+  assert.equal(orderPixUniqueCents({ pixUniqueCents: 0 }), 0);
+  assert.equal(orderPixUniqueCents({ pixUniqueCents: -100 }), 0);
+  assert.equal(orderPixUniqueCents({ pixUniqueCents: null }), 0);
+  assert.equal(parseChaveEnabledSetting("1"), true);
+  assert.equal(parseChaveEnabledSetting(""), false);
+  assert.equal(parseChaveEnabledSetting("0"), false);
+});
+
+test("só a loja principal usa a chave do ambiente, a não ser que PIX_CHAVE_TENANTS diga outras", () => {
+  assert.deepEqual([...pixChaveAllowedTenants(undefined, "tenant_loja1")], ["tenant_loja1"]);
+  assert.deepEqual([...pixChaveAllowedTenants("", "tenant_loja1")], ["tenant_loja1"]);
+  assert.deepEqual([...pixChaveAllowedTenants("tenant_loja1, tenant_x", "tenant_loja1")], ["tenant_loja1", "tenant_x"]);
+  assert.deepEqual([...pixChaveAllowedTenants("ruim;drop", "tenant_loja1")], ["tenant_loja1"]);
+});
+
+test("edição do admin mantém o desconto de identificação no total", () => {
+  assert.equal(totalWithPixUniqueCents(85, -71), 84.29);
+  assert.equal(totalWithPixUniqueCents(85, null), 85);
+  assert.equal(totalWithPixUniqueCents(0, -71), 0);
+  assert.equal(totalWithPixUniqueCents(120.5, -3), 120.47);
+});
+
+test("pedido de Pix pela chave entra na conferência do Inter; gateway não", () => {
+  assert.equal(isManualInterDepositOrder({ paymentMethod: "pix", transactionId: "chave_abc" }), true);
+  assert.equal(isManualInterDepositOrder({ paymentMethod: "pix", transactionId: "tx-gateway-1" }), false);
+  assert.equal(isManualInterDepositOrder({ paymentMethod: "pix", transactionId: null }), true);
+});
+
+// ── Lock dos centavos com uma conexão no formato do mysql2 ──────────────────
+
+type FakeOptions = { lockGot?: number; takenCents?: number[]; updateAffected?: number; throwOnTaken?: boolean };
+
+function fakeConn(opts: FakeOptions = {}) {
+  const calls: Array<{ sql: string; params?: unknown[] }> = [];
+  const fields = [{ name: "x" }];
+  const conn: ChaveConn = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes("GET_LOCK")) return [[{ got: opts.lockGot ?? 1 }], fields];
+      if (sql.includes("RELEASE_LOCK")) return [[{ "RELEASE_LOCK(?)": 1 }], fields];
+      if (sql.includes("SELECT ROUND(total * 100)")) {
+        if (opts.throwOnTaken) throw new Error("db caiu");
+        return [(opts.takenCents ?? []).map((cents) => ({ cents })), fields];
+      }
+      if (sql.trim().startsWith("UPDATE")) return [{ affectedRows: opts.updateAffected ?? 1 }, undefined];
+      throw new Error(`sql inesperado: ${sql}`);
+    },
+  };
+  return { conn, calls };
+}
+
+const ISSUE = { config: CONFIG, orderId: "o-1", tenantId: "tenant_loja1", baseCents: 8500, now: new Date("2026-12-24T21:40:00Z") };
+
+test("mysqlRows e GET_LOCK nos dois formatos do mysql2", () => {
+  assert.deepEqual(mysqlRows([[{ got: 1 }], [{ name: "got" }]]), [{ got: 1 }]);
+  assert.deepEqual(mysqlRows([{ got: 1 }]), [{ got: 1 }]);
+  assert.deepEqual(mysqlRows(null), []);
+  assert.equal(namedLockAcquired([[{ got: 1 }], []]), true);
+  assert.equal(namedLockAcquired([[{ got: 0 }], []]), false);
+});
+
+test("pedido de R$ 85,00 vira R$ 84,29 (desconto ímpar, final ímpar)", async () => {
+  const { conn, calls } = fakeConn();
+  // Livres: 1, 3, 5, …, 99 (50). Índice 35 = 71 centavos.
+  const issued = await issueChavePixWithConn(conn, { ...ISSUE, random: () => 35 });
+  assert.equal(issued.locked, true);
+  assert.equal(issued.uniqueCents, -71);
+  assert.equal(issued.amountCents, 8429);
+  const fields = Object.fromEntries(parseBrCode(issued.pixCode).map((f) => [f.id, f.value]));
+  assert.equal(fields["54"], "84.29");
+  assert.equal(fields["62"], "0503***");
+  assert.ok(brCodeCrcOk(issued.pixCode));
+  const taken = calls.find((c) => c.sql.includes("SELECT ROUND(total * 100)"))!;
+  assert.deepEqual(taken.params?.slice(2), [8401, 8499]);
+  const update = calls.find((c) => c.sql.includes("UPDATE orders"))!;
+  assert.deepEqual(update.params?.slice(0, 2), ["84.29", -71]);
+  assert.deepEqual(update.params?.slice(4), ["o-1", "tenant_loja1", 8500]);
+  assert.ok(update.sql.includes("transaction_id IS NULL"), "só pedido ainda sem cobrança");
+  assert.equal(calls[calls.length - 1]!.sql.includes("RELEASE_LOCK"), true);
+});
+
+test("valor já usado por outro pedido não se repete", async () => {
+  const { conn } = fakeConn({ takenCents: [8499, 8497] });
+  const issued = await issueChavePixWithConn(conn, { ...ISSUE, random: () => 0 });
+  assert.equal(issued.uniqueCents, -5);
+  assert.equal(issued.amountCents, 8495);
+});
+
+test("sem o lock, sai sem centavos e ainda assim solta o lock", async () => {
+  const { conn, calls } = fakeConn({ lockGot: 0 });
+  const issued = await issueChavePixWithConn(conn, ISSUE);
+  assert.equal(issued.locked, false);
+  assert.equal(issued.uniqueCents, null);
+  assert.equal(issued.amountCents, 8500);
+  assert.ok(calls.some((c) => c.sql.includes("RELEASE_LOCK") && c.params?.[0] === UNIQUE_CENTS_LOCK));
+});
+
+test("erro no meio (pedido mudou ou banco falhou) solta o lock e avisa", async () => {
+  const changed = fakeConn({ updateAffected: 0 });
+  await assert.rejects(issueChavePixWithConn(changed.conn, ISSUE), /mudou/);
+  assert.ok(changed.calls[changed.calls.length - 1]!.sql.includes("RELEASE_LOCK"));
+  const broken = fakeConn({ throwOnTaken: true });
+  await assert.rejects(issueChavePixWithConn(broken.conn, ISSUE), /db caiu/);
+  assert.ok(broken.calls[broken.calls.length - 1]!.sql.includes("RELEASE_LOCK"));
+});
+
+// ── Tela do cliente ────────────────────────────────────────────────────────
+
+test("tela do Pix: Pix recebido só com depósito gravado num pedido de Pix pela chave em aberto", () => {
+  const base = { transactionId: "chave_abc", status: "awaiting_payment", bankDepositMatchStatus: "confirmed_100", bankDepositFitid: "bmcp:x" };
+  assert.equal(pixChaveDepositFound(base), true);
+  assert.equal(pixChaveDepositFound({ ...base, status: "pending" }), true);
+  assert.equal(pixChaveDepositFound({ ...base, transactionId: "tx-gateway" }), false);
+  assert.equal(pixChaveDepositFound({ ...base, status: "paid" }), false);
+  assert.equal(pixChaveDepositFound({ ...base, status: "cancelled" }), false);
+  assert.equal(pixChaveDepositFound({ ...base, bankDepositMatchStatus: "not_found" }), false);
+  assert.equal(pixChaveDepositFound({ ...base, bankDepositFitid: "" }), false);
+  assert.equal(pixChaveDepositFound(null), false);
+});
+
+// ── Banco MCP: transação → crédito ─────────────────────────────────────────
+
+// Dados inventados (nenhum cliente real).
+function pix(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "11111111-2222-3333-4444-555555555555",
+    providerId: "BANKID-0001",
+    description: "Pix recebido - Maria Teste Souza",
+    amount: 84.29,
+    date: "2026-12-24T19:04:16.000Z",
+    status: "POSTED",
+    type: "CREDIT",
+    operationType: "PIX",
+    paymentData: { paymentMethod: "PIX", payer: { name: "Maria Teste Souza" } },
+    ...overrides,
+  };
+}
+
+function creditOf(raw: unknown): BancoMcpCredit {
+  const credit = bancoMcpTransactionToCredit(raw);
+  assert.ok(!("skip" in credit), "esperava um crédito");
+  return credit as BancoMcpCredit;
+}
+
+test("Pix recebido vira crédito: centavos, dia de São Paulo, nome e FITID curto", () => {
+  const credit = creditOf(pix({ date: "2026-12-25T01:30:00.000Z" }));
+  assert.equal(credit.amountCents, 8429);
+  assert.equal(credit.postedDate, "2026-12-24", "01:30 UTC ainda é dia 24 em São Paulo");
+  assert.equal(credit.payerName, "Maria Teste Souza");
+  assert.ok(credit.fitid.startsWith("bmcp:"));
+  assert.ok(credit.fitid.length <= 64, "cabe na coluna fitid");
+  const noPayer = creditOf(pix({ paymentData: { payer: { name: null } } }));
+  assert.equal(noPayer.payerName, "Maria Teste Souza", "nome tirado da descrição");
+});
+
+test("mesma transação com outro id da Pluggy é o mesmo crédito (providerId)", () => {
+  assert.equal(creditOf(pix({ id: "a" })).fitid, creditOf(pix({ id: "b" })).fitid);
+  assert.notEqual(creditOf(pix({ id: "a" })).fitid, creditOf(pix({ providerId: null, id: "c" })).fitid);
+  assert.equal(bancoMcpCreditsFromTransactions([pix({ id: "a" }), pix({ id: "b" })]).credits.length, 1);
+});
+
+test("fica de fora: débito, não-Pix, pendente, valor zero, sem data", () => {
+  assert.deepEqual(bancoMcpTransactionToCredit(pix({ type: "DEBIT" })), { skip: "not_credit" });
+  assert.deepEqual(
+    bancoMcpTransactionToCredit(pix({ operationType: "TED", paymentData: { paymentMethod: "TED" }, description: "TED recebida" })),
+    { skip: "not_pix" },
+  );
+  assert.deepEqual(bancoMcpTransactionToCredit(pix({ status: "PENDING" })), { skip: "not_posted" });
+  assert.deepEqual(bancoMcpTransactionToCredit(pix({ amount: 0 })), { skip: "no_amount" });
+  assert.deepEqual(bancoMcpTransactionToCredit(pix({ date: "x" })), { skip: "no_date" });
+});
+
+test("config, janela e pausa do Banco MCP", () => {
+  assert.equal(bancoMcpConfig({}), null);
+  assert.equal(bancoMcpConfig({ BANCO_MCP_API_KEY: "k", BANCO_MCP_PIX: "0" }), null);
+  const config = bancoMcpConfig({ BANCO_MCP_API_KEY: "k", BANCO_MCP_SYNC_INTERVAL_MS: "1000" })!;
+  assert.equal(config.intervalMs, 60_000, "mínimo de 1 min");
+  assert.equal(config.lookbackDays, 3);
+  assert.deepEqual(bancoMcpReadWindow(new Date("2026-12-25T01:00:00Z"), 3), { from: "2026-12-21", to: "2026-12-24" });
+  assert.equal(bancoMcpBackoffMs("api_429", 30), 120_000);
+  assert.equal(bancoMcpBackoffMs("api_402"), 3_600_000);
+  assert.equal(bancoMcpBackoffMs("error"), 0);
+});
+
+test("conta: a BANK do Inter sozinha; fixa só se existir; duas sem Inter não escolhe", () => {
+  const accounts = bancoMcpAccounts({ ok: true, result: { results: [
+    { account_id: "acc-inter", bank: "Banco Inter", type: "BANK" },
+    { account_id: "acc-card", bank: "Banco Inter", type: "CREDIT" },
+  ] } });
+  assert.equal(pickInterAccount(accounts, null), "acc-inter");
+  assert.equal(pickInterAccount(accounts, "nada"), null);
+  assert.equal(pickInterAccount([{ accountId: "a", bank: "X", type: "BANK" }, { accountId: "b", bank: "Y", type: "BANK" }], null), null);
+});
+
+// ── Pix → pedido pelo valor exato ──────────────────────────────────────────
+
+function order(id: string, totalCents: number, extra: Partial<ChaveDepositOrder> = {}): ChaveDepositOrder {
+  return {
+    id,
+    tenantId: "tenant_loja1",
+    orderNumber: 100,
+    totalCents,
+    createdAt: "2026-12-24T15:00:00.000Z",
+    status: "awaiting_payment",
+    transactionId: "chave_abc",
+    pixUniqueCents: -71,
+    bankDepositMatchStatus: null,
+    bankDepositFitid: null,
+    ...extra,
+  };
+}
+
+function credit(amountCents: number, extra: Partial<BancoMcpCredit> = {}): BancoMcpCredit {
+  return { fitid: `bmcp:${amountCents}`, amountCents, amount: amountCents / 100, postedDate: "2026-12-24", payerName: "Outra Pessoa", ...extra };
+}
+
+function run(credits: BancoMcpCredit[], orders: ChaveDepositOrder[], used: string[] = []) {
+  return pickChaveDepositMatches({ credits, orders, usedFitids: new Set(used) });
+}
+
+test("valor exato acha o pedido de Pix pela chave mesmo com outro pagador", () => {
+  const matches = run([credit(8429)], [order("o1", 8429)]);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0]!.orderId, "o1");
+});
+
+test("Pix com centavos pares (da Yuri) nunca acha pedido da Ka", () => {
+  assert.equal(run([credit(8430)], [order("o1", 8430)]).length, 0);
+});
+
+test("dois pedidos com o mesmo valor, ou um deles sem ser Pix pela chave: não grava", () => {
+  assert.equal(run([credit(8429)], [order("o1", 8429), order("o2", 8429)]).length, 0);
+  assert.equal(run([credit(8429)], [order("o1", 8429), order("o2", 8429, { transactionId: null, pixUniqueCents: null })]).length, 0);
+  assert.equal(run([credit(8429)], [order("o1", 8429, { transactionId: null, pixUniqueCents: null })]).length, 0);
+  assert.equal(run([credit(8429)], [order("o1", 8429, { pixUniqueCents: null })]).length, 0, "sem desconto de identificação");
+});
+
+test("dois Pix iguais na leitura, ou Pix já usado: não grava", () => {
+  assert.equal(run([credit(8429), credit(8429, { fitid: "bmcp:outro" })], [order("o1", 8429)]).length, 0);
+  assert.equal(run([credit(8429)], [order("o1", 8429)], ["bmcp:8429"]).length, 0);
+  // O repetido já usado não conta: o outro Pix com o mesmo valor ainda casa.
+  assert.equal(run([credit(8429), credit(8429, { fitid: "bmcp:outro" })], [order("o1", 8429)], ["bmcp:outro"]).length, 1);
+});
+
+test("Pix de antes do pedido ou fora da janela, pedido cancelado ou já casado: não grava", () => {
+  assert.equal(run([credit(8429, { postedDate: "2026-12-23" })], [order("o1", 8429)]).length, 0);
+  assert.equal(run([credit(8429, { postedDate: "2026-12-30" })], [order("o1", 8429)]).length, 0);
+  assert.equal(run([credit(8429, { postedDate: "2026-12-29" })], [order("o1", 8429)]).length, 1, "5 dias depois ainda vale");
+  assert.equal(run([credit(8429)], [order("o1", 8429, { status: "cancelled" })]).length, 0);
+  assert.equal(run([credit(8429)], [order("o1", 8429, { bankDepositMatchStatus: "confirmed_100", bankDepositFitid: "x" })]).length, 0);
+});
+
+test("dia do pedido conta no fuso de São Paulo (pedido 23h30 do dia 23)", () => {
+  const late = order("o1", 8429, { createdAt: "2026-12-24T02:30:00.000Z" });
+  assert.equal(run([credit(8429, { postedDate: "2026-12-23" })], [late]).length, 1);
+});

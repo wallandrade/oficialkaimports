@@ -22655,6 +22655,7 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
   const cardEnabled = !["0", "false", "off", "no", "disabled"].includes(String(settings["checkout_enable_card"] ?? "1").toLowerCase());
   const whatsappEnabled = !["0", "false", "off", "no", "disabled"].includes(String(settings["checkout_enable_whatsapp"] ?? "0").toLowerCase());
   const pixGateway = String(settings["checkout_pix_gateway"] ?? "appcnpay").toLowerCase() === "dentpeg" ? "dentpeg" : "appcnpay";
+  const storePixChaveEnabled = ["1", "true", "on", "yes"].includes(String(settings["checkout_store_pix_chave_enabled"] ?? "0").trim().toLowerCase());
   const outboundEnabled = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_enabled"] ?? "0").toLowerCase());
   const outboundEventNewOrder = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_event_new_order"] ?? "1").toLowerCase());
   const outboundEventOrderPaid = !["0", "false", "off", "no", "disabled"].includes(String(settings["outbound_webhook_event_order_paid"] ?? "1").toLowerCase());
@@ -23354,6 +23355,30 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
             </div>
           </label>
         </div>
+
+        {adminTenantId === "tenant_loja1" ? (
+          <div className="mt-4 bg-card border border-border/60 rounded-2xl p-5 shadow-sm">
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <p className="font-semibold flex items-center gap-2"><QrCode className="w-4 h-4 text-primary" />QR Pix da própria chave (Inter)</p>
+                <p className="text-xs text-muted-foreground">
+                  No lugar do gateway, o checkout da loja mostra um QR e um copia e cola para a chave Pix da loja, com o valor exato
+                  e alguns centavos a menos que identificam o pedido (sempre centavos ímpares; os pares ficam para a Yuri Imports,
+                  que usa a mesma conta). O Banco MCP acha o Pix e marca "Depósito confirmado 100%". O pagamento continua sendo
+                  confirmado à mão. A chave, o nome e a cidade ficam no servidor (PIX_CHAVE, PIX_CHAVE_NOME, PIX_CHAVE_CIDADE);
+                  sem elas, continua o gateway acima.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={storePixChaveEnabled}
+                onChange={(e) => onSave("checkout_store_pix_chave_enabled", e.target.checked ? "1" : "0")}
+                disabled={!!loading["checkout_store_pix_chave_enabled"]}
+                className="w-4 h-4"
+              />
+            </label>
+          </div>
+        ) : null}
 
         <div className="mt-4 bg-card border border-border/60 rounded-2xl p-5 space-y-3">
           <p className="font-semibold">Credenciais APPCNPay desta loja</p>
