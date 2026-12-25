@@ -8,6 +8,7 @@ import {
   assembleEnvioEcomAccounts,
   extraAccountToAuth,
   isEnvioEcomAccountConfigured,
+  nextEnvioEcomPassword,
   parseEnvioEcomExtrasJson,
   toEnvioEcomStoreLogin,
   type EnvioEcomAccountAuth,
@@ -134,9 +135,7 @@ export type EnvioEcomAccountPatch = {
 function requireAuthOrKeep(current: { token: string; email: string; password: string }, patch: EnvioEcomAccountPatch, isCreate: boolean) {
   const token = patch.token === undefined || patch.token === "" ? current.token : String(patch.token || "").trim();
   const email = patch.email === undefined ? current.email : String(patch.email || "").trim();
-  const password = patch.password === undefined || patch.password === ""
-    ? current.password
-    : String(patch.password || "").trim();
+  const password = nextEnvioEcomPassword(current.password, patch.password);
   if (isCreate && !isEnvioEcomAccountConfigured({ token, email, password })) {
     throw new EnvioEcomApiError("INVALID_INPUT", "Informe token permanente ou e-mail e senha.", 400);
   }
@@ -209,7 +208,7 @@ export async function updateEnvioEcomAccount(
     name: patch.name === undefined ? current.name : (String(patch.name || "").trim() || current.name),
     token: patch.token === undefined || patch.token === "" ? current.token : next.token,
     email: patch.email === undefined ? current.email : next.email,
-    password: patch.password === undefined || patch.password === "" ? current.password : next.password,
+    password: next.password,
     originCep: patch.originCep === undefined || !digitsOnly(patch.originCep)
       ? current.originCep
       : digitsOnly(patch.originCep).slice(0, 8),

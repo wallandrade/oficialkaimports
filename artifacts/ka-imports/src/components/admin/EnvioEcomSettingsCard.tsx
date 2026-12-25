@@ -20,7 +20,8 @@ type Account = {
   tokenMasked: string | null;
   emailMasked: string | null;
   email: string | null;
-  password: string | null;
+  /** A API só diz se há senha gravada; a senha nunca chega ao navegador. */
+  passwordSet: boolean;
   originCep: string;
 };
 
@@ -258,7 +259,7 @@ export function EnvioEcomSettingsCard() {
         <div className="space-y-3">
           <div>
             <p className="text-sm font-semibold text-neutral-900">Login de cada loja</p>
-            <p className="text-xs text-neutral-600">Nome da loja e o e-mail e a senha da EnvioEcom gravados nela. A conta do servidor não entra nesta lista.</p>
+            <p className="text-xs text-neutral-600">Nome da loja e o e-mail da EnvioEcom gravado nela. A senha fica oculta; para trocar, digite uma nova na conta. A conta do servidor não entra nesta lista.</p>
           </div>
           {stores.map((store) => (
             <div key={store.tenantId} className="rounded-xl border border-emerald-200 bg-white p-4 space-y-3">
@@ -269,8 +270,8 @@ export function EnvioEcomSettingsCard() {
                 <div key={account.id} className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm space-y-1">
                   <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{account.name}</p>
                   <p><span className="font-semibold">Usuário:</span> <span className="font-mono break-all">{account.email || "não cadastrado"}</span></p>
-                  <p><span className="font-semibold">Senha:</span> <span className="font-mono break-all">{account.password || "não cadastrada"}</span></p>
-                  {!account.email && !account.password && account.tokenMasked ? (
+                  <p><span className="font-semibold">Senha:</span> {account.passwordSet ? <span className="font-mono">••••••••</span> : "não cadastrada"}</p>
+                  {!account.email && !account.passwordSet && account.tokenMasked ? (
                     <p className="text-xs text-neutral-500">Salva só com token {account.tokenMasked}. E-mail e senha não foram gravados.</p>
                   ) : null}
                 </div>
@@ -304,8 +305,8 @@ export function EnvioEcomSettingsCard() {
                 <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm space-y-1">
                   <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Login EnvioEcom</p>
                   <p><span className="font-semibold">Usuário:</span> <span className="font-mono break-all">{account.email || "não cadastrado"}</span></p>
-                  <p><span className="font-semibold">Senha:</span> <span className="font-mono break-all">{account.password || "não cadastrada"}</span></p>
-                  {!account.email && !account.password && account.tokenMasked ? (
+                  <p><span className="font-semibold">Senha:</span> {account.passwordSet ? <span className="font-mono">••••••••</span> : "não cadastrada"}</p>
+                  {!account.email && !account.passwordSet && account.tokenMasked ? (
                     <p className="text-xs text-neutral-500">Esta conta foi salva só com token. E-mail e senha não foram gravados aqui.</p>
                   ) : null}
                 </div>
@@ -319,7 +320,7 @@ export function EnvioEcomSettingsCard() {
                   ) : null}
                   <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Token permanente (em branco = manter)" value={form.token} onChange={(e) => setForms((f) => ({ ...f, [account.id]: { ...form, token: e.target.value } }))} />
                   <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="E-mail (em branco = manter)" value={form.email} onChange={(e) => setForms((f) => ({ ...f, [account.id]: { ...form, email: e.target.value } }))} />
-                  <input type="password" className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Senha (só se for alterar)" value={form.password} onChange={(e) => setForms((f) => ({ ...f, [account.id]: { ...form, password: e.target.value } }))} />
+                  <input type="password" className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Nova senha (em branco = manter)" autoComplete="new-password" value={form.password} onChange={(e) => setForms((f) => ({ ...f, [account.id]: { ...form, password: e.target.value } }))} />
                   <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="CEP origem (8 dígitos)" value={form.originCep} onChange={(e) => setForms((f) => ({ ...f, [account.id]: { ...form, originCep: e.target.value } }))} />
                   <div className="sm:col-span-2">
                     <Button size="sm" onClick={() => void saveAccount(account.id)} disabled={savingId === account.id} className="gap-1.5">
@@ -340,7 +341,7 @@ export function EnvioEcomSettingsCard() {
           <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Nome (ex. Conta 2)" value={newForm.name} onChange={(e) => setNewForm((f) => ({ ...f, name: e.target.value }))} />
           <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Token permanente" value={newForm.token} onChange={(e) => setNewForm((f) => ({ ...f, token: e.target.value }))} />
           <input className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="E-mail (se não houver token)" value={newForm.email} onChange={(e) => setNewForm((f) => ({ ...f, email: e.target.value }))} />
-          <input type="password" className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Senha" value={newForm.password} onChange={(e) => setNewForm((f) => ({ ...f, password: e.target.value }))} />
+          <input type="password" className="h-11 px-3 rounded-xl border bg-white text-sm" placeholder="Senha" autoComplete="new-password" value={newForm.password} onChange={(e) => setNewForm((f) => ({ ...f, password: e.target.value }))} />
           <input className="h-11 px-3 rounded-xl border bg-white text-sm sm:col-span-2" placeholder="CEP origem (8 dígitos)" value={newForm.originCep} onChange={(e) => setNewForm((f) => ({ ...f, originCep: e.target.value }))} />
         </div>
         <Button variant="outline" onClick={() => void createAccount()} disabled={creating} className="gap-1.5">
