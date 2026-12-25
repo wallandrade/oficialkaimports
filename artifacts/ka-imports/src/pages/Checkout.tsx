@@ -1443,6 +1443,8 @@ export default function Checkout() {
         pixAmount?: number;
         pixUniqueCents?: number | null;
         orderNumber?: number | null;
+        /** Vendedor do pedido (o do link ou o do rodízio). Na Ka é só o código. */
+        sellerCode?: string | null;
         expiresAt?: string;
         coveredByAffiliateCredit?: boolean;
         affiliateCreditUsed?: number;
@@ -1508,6 +1510,8 @@ export default function Checkout() {
             discountAmount:  discountAmount > 0 ? discountAmount : 0,
             couponCode:      appliedCoupon?.code || "",
             total:           0,
+            orderNumber:     typeof result.orderNumber === "number" ? result.orderNumber : null,
+            sellerCode:      result.sellerCode || null,
           })
         );
         clearStoredFlashOffer();
@@ -1584,6 +1588,7 @@ export default function Checkout() {
           total:           typeof result.pixAmount === "number" ? result.pixAmount : total,
           pixUniqueCents:  typeof result.pixUniqueCents === "number" ? result.pixUniqueCents : 0,
           orderNumber:     typeof result.orderNumber === "number" ? result.orderNumber : null,
+          sellerCode:      result.sellerCode || null,
         })
       );
       clearStoredFlashOffer();

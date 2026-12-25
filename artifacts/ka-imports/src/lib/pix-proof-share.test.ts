@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PROOF_MAX_BYTES, orderDisplayRef, pixAdjustmentLine, pixPaidMessage, proofFileProblem, proofMessageTail, proofSendMode, storedPaidOrder } from "./pix-proof-share";
+import { PROOF_MAX_BYTES, orderDisplayRef, orderSellerLine, pixAdjustmentLine, pixPaidMessage, proofFileProblem, proofMessageTail, proofSendMode, storedPaidOrder } from "./pix-proof-share";
 
 const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
 
@@ -87,4 +87,12 @@ test("linha do ajuste: desconto com menos, primeiros pedidos com mais", () => {
   assert.equal(pixAdjustmentLine(0, brl), "");
   assert.equal(pixAdjustmentLine(undefined, brl), "");
   assert.equal(pixAdjustmentLine(-150, brl), "");
+});
+
+test("mensagem do Pix pago: vendedor do pedido depois do total", () => {
+  const msg = pixPaidMessage({ ...order, sellerCode: "bia" }, "3756", brl, proofMessageTail("chat"));
+  assert.match(msg, /\*Total Pago:\* R\$ 84,29\n\*Vendedor:\* bia\n\nVou enviar/);
+  assert.doesNotMatch(pixPaidMessage(order, "3756", brl), /Vendedor/);
+  assert.equal(orderSellerLine(" *bia* "), "*Vendedor:* bia\n");
+  assert.equal(orderSellerLine(null), "");
 });
