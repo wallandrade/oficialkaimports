@@ -9,101 +9,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { formatCurrency, openSellerWhatsAppChat, prefetchActiveSellerWhatsApp } from "@/lib/utils";
 import { formatMotoboyHomePeriod, MOTOBOY_HOME_REMINDER } from "@/lib/motoboy-slot-hours";
-
-interface OrderInfo {
-  orderId?: string;
-  clientName?: string;
-  clientPhone?: string;
-  clientEmail?: string;
-  clientDocument?: string;
-  address?: {
-    street?: string;
-    number?: string;
-    complement?: string;
-    neighborhood?: string;
-    city?: string;
-    state?: string;
-    cep?: string;
-  };
-  products?: Array<{ name: string; quantity: number; price: number }>;
-  shippingType?: string;
-  motoboyDeliveryDate?: string;
-  motoboyDeliveryTime?: string;
-  motoboyDeliveryDurationHours?: number | null;
-  shippingCost?: number;
-  includeInsurance?: boolean;
-  insuranceAmount?: number;
-  subtotal?: number;
-  discountAmount?: number;
-  couponCode?: string;
-  total?: number;
-}
-
-function buildTrackingMessage(info: OrderInfo): string {
-  const lines: string[] = [];
-
-  lines.push(`✅ *Pedido Confirmado — KA Imports*`);
-  lines.push(``);
-
-  if (info.orderId)  lines.push(`*Nº do Pedido:* ${info.orderId}`);
-  if (info.clientName) lines.push(`*Nome:* ${info.clientName}`);
-  if (info.clientPhone) lines.push(`*Telefone:* ${info.clientPhone}`);
-  if (info.clientEmail) lines.push(`*E-mail:* ${info.clientEmail}`);
-  if (info.clientDocument) lines.push(`*CPF:* ${info.clientDocument}`);
-
-  if (info.address) {
-    const a = info.address;
-    const parts = [
-      a.street && a.number ? `${a.street}, ${a.number}` : a.street,
-      a.complement,
-      a.neighborhood,
-      a.city && a.state ? `${a.city}/${a.state}` : a.city,
-      a.cep ? `CEP ${a.cep}` : undefined,
-    ].filter(Boolean);
-    if (parts.length > 0) {
-      lines.push(``);
-      lines.push(`*Endereço de Entrega:*`);
-      lines.push(`  ${parts.join(", ")}`);
-    }
-  }
-
-  if (info.products && info.products.length > 0) {
-    lines.push(``);
-    lines.push(`*Produtos:*`);
-    for (const p of info.products) {
-      lines.push(`  • ${p.quantity}x ${p.name} — ${formatCurrency(p.price * p.quantity)}`);
-    }
-  }
-
-  lines.push(``);
-  lines.push(`*Resumo Financeiro:*`);
-  if (info.subtotal != null) lines.push(`  Subtotal: ${formatCurrency(info.subtotal)}`);
-  if (info.shippingCost != null) {
-    const isMotoboy = String(info.shippingType || "").toLowerCase().includes("motoboy");
-    const label = isMotoboy ? "Motoboy" : info.shippingType === "express" ? "Expresso" : (info.shippingType || "Normal");
-    lines.push(`  Frete (${label}): ${formatCurrency(info.shippingCost)}`);
-    if (isMotoboy && info.motoboyDeliveryDate) {
-      const match = String(info.motoboyDeliveryDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      const dateLabel = match ? `${match[3]}/${match[2]}/${match[1]}` : info.motoboyDeliveryDate;
-      const period = formatMotoboyHomePeriod(info.motoboyDeliveryTime, info.motoboyDeliveryDurationHours);
-      lines.push(`  Período: ${dateLabel} ${period || info.motoboyDeliveryTime || "-"}`);
-      lines.push(`  ${MOTOBOY_HOME_REMINDER}`);
-    }
-  }
-  if (info.includeInsurance && info.insuranceAmount) {
-    lines.push(`  Seguro de Envio: +${formatCurrency(info.insuranceAmount)}`);
-  }
-  if (info.discountAmount && info.discountAmount > 0) {
-    const couponLabel = info.couponCode ? ` (cupom: ${info.couponCode})` : "";
-    lines.push(`  Desconto${couponLabel}: -${formatCurrency(info.discountAmount)}`);
-  }
-  if (info.total != null) lines.push(`  *Total Pago: ${formatCurrency(info.total)}*`);
-
-  lines.push(``);
-  lines.push(`Quero acompanhar meu pedido. Obrigado!`);
-
-  return lines.join("\n");
-}
+import { buildTrackingMessage, type OrderInfo } from "@/lib/order-tracking-message";
 
 export default function Success() {
   const [, setLocation] = useLocation();
@@ -132,7 +38,7 @@ export default function Success() {
 
   const handleTrackingClick = () => {
     const msg = orderInfo
-      ? buildTrackingMessage(orderInfo)
+      ? buildTrackingMessage(orderInfo, formatCurrency)
       : `Olá! Gostaria de acompanhar meu pedido.`;
     openSellerWhatsAppChat(msg, (message) => toast.error(message));
   };

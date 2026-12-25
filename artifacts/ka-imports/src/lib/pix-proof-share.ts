@@ -12,6 +12,8 @@
  * O pagamento continua marcado como pago à mão pelo vendedor.
  */
 
+import { checkoutSellerNameText } from "./checkout-whatsapp-extra";
+
 export const PROOF_MAX_BYTES = 10 * 1024 * 1024;
 
 export type ProofFileInfo = { type: string; size: number };
@@ -64,7 +66,15 @@ export type PixPaidOrder = {
   total: number;
   /** Ajuste de identificação do Pix em centavos, com sinal: negativo é desconto (−71), positivo não é usado na Ka. */
   pixUniqueCents?: number;
+  /** Vendedor do pedido (o do link ou o do rodízio). Na Ka o cadastro só tem o código. */
+  sellerCode?: string | null;
 };
+
+/** Linha do vendedor do pedido: "*Vendedor:* bia". Sem vendedor, nada. */
+export function orderSellerLine(sellerCode: unknown): string {
+  const seller = checkoutSellerNameText(sellerCode);
+  return seller ? `*Vendedor:* ${seller}\n` : "";
+}
 
 /** Linha do ajuste de identificação na mensagem: "Desconto de identificação do Pix: -R$ 0,71". */
 export function pixAdjustmentLine(cents: number | null | undefined, formatCurrency: (value: number) => string): string {
@@ -132,7 +142,9 @@ export function pixPaidMessage(
       ? `*Desconto${order.couponCode ? ` (${order.couponCode})` : ""}:* -${formatCurrency(order.discountAmount)}\n`
       : "") +
     pixAdjustmentLine(order.pixUniqueCents, formatCurrency) +
-    `*Total Pago:* ${formatCurrency(order.total)}\n\n` +
+    `*Total Pago:* ${formatCurrency(order.total)}\n` +
+    orderSellerLine(order.sellerCode) +
+    `\n` +
     closing
   );
 }

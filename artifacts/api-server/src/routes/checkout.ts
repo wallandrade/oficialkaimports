@@ -780,6 +780,8 @@ router.post("/checkout/pix", async (req, res) => {
       scheduleOrderPaidWhatsapp(orderId);
       res.json({
         orderId,
+        orderNumber: assignedOrderNumber || null,
+        sellerCode: resolvedSellerCode || null,
         affiliateCode: affiliateUserId ? normalizedAffiliateCode : null,
         guestAccessToken,
         isGuestOrder: !customerSession,
@@ -832,6 +834,7 @@ router.post("/checkout/pix", async (req, res) => {
       res.json({
         orderId,
         orderNumber: assignedOrderNumber || null,
+        sellerCode: resolvedSellerCode || null,
         affiliateCode: affiliateUserId ? normalizedAffiliateCode : null,
         guestAccessToken,
         isGuestOrder: !customerSession,
@@ -928,6 +931,8 @@ router.post("/checkout/pix", async (req, res) => {
 
     res.json({
       orderId,
+      orderNumber: assignedOrderNumber || null,
+      sellerCode: resolvedSellerCode || null,
       affiliateCode: affiliateUserId ? normalizedAffiliateCode : null,
       guestAccessToken,
       isGuestOrder: !customerSession,

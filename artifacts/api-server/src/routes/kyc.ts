@@ -92,6 +92,7 @@ router.get("/kyc/:orderId", async (req, res) => {
         addressCep: ordersTable.addressCep,
         paymentMethod: ordersTable.paymentMethod,
         sellerCode: ordersTable.sellerCode,
+        orderNumber: ordersTable.orderNumber,
       })
       .from(ordersTable)
       .where(and(eq(ordersTable.tenantId, tenantId), eq(ordersTable.id, orderId)))
@@ -135,6 +136,8 @@ router.get("/kyc/:orderId", async (req, res) => {
     res.json({
       order: {
         id: order.id,
+        // Número do pedido do admin, para a mensagem ao vendedor (o código longo só se não houver).
+        orderNumber: order.orderNumber ?? null,
         clientName: firstNameForPublic(order.clientName),
         clientDocument: maskCpfForPublic(order.clientDocument),
         address: "",

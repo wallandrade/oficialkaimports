@@ -7,11 +7,14 @@ import { ShieldCheck, Camera, IdCard, FileText, Upload, CheckCircle2, Loader2, A
 import { BrandLoader } from "@/components/BrandLoader";
 import { getCheckoutSecurityHeaders } from "@/lib/checkout-security";
 import { openConfirmedOrSellerWhatsApp, prefetchActiveSellerWhatsApp } from "@/lib/utils";
+import { orderDisplayRef } from "@/lib/pix-proof-share";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 interface OrderInfo {
   id: string;
+  /** Número do pedido do admin. */
+  orderNumber?: number | null;
   clientName: string;
   clientDocument: string;
   address: string;
@@ -504,6 +507,9 @@ export default function KYCSubmit() {
     );
   }
 
+  // Número do pedido do admin; o código longo só quando não houver número.
+  const orderRef = orderDisplayRef({ orderNumber: order.orderNumber, orderId: order.id }) ?? order.id;
+
   const steps: { id: Step; label: string; icon: React.ElementType }[] = [
     { id: "selfie", label: "Selfie + RG", icon: Camera },
     { id: "rg_front", label: "Frente do RG", icon: IdCard },
@@ -521,7 +527,7 @@ export default function KYCSubmit() {
             <ShieldCheck className="w-7 h-7 text-primary" />
           </div>
           <h1 className="text-2xl font-bold">Verificação KYC</h1>
-          <p className="text-muted-foreground text-sm mt-1">Pedido #{order.id} — {order.clientName}</p>
+          <p className="text-muted-foreground text-sm mt-1">Pedido #{orderRef} — {order.clientName}</p>
         </div>
 
         {step === "done" ? (
@@ -560,8 +566,8 @@ export default function KYCSubmit() {
               onClick={() => openConfirmedOrSellerWhatsApp(
                 order.sellerWhatsapp,
                 kyc?.status === "approved"
-                  ? `Olá! Meu KYC já foi aprovado (pedido #${order.id}). Como prosseguir?`
-                  : `Olá! Acabei de enviar meus documentos KYC para o pedido #${order.id}. Aguardo seu contato para concluir a compra!`,
+                  ? `Olá! Meu KYC já foi aprovado (pedido #${orderRef}). Como prosseguir?`
+                  : `Olá! Acabei de enviar meus documentos KYC para o pedido #${orderRef}. Aguardo seu contato para concluir a compra!`,
                 (message) => toast.error(message),
               )}
               className="inline-flex items-center gap-2 px-6 py-3.5 bg-green-500 hover:bg-green-600 text-white rounded-xl font-semibold text-sm transition-colors shadow-sm"
@@ -834,7 +840,7 @@ export default function KYCSubmit() {
                 type="button"
                 onClick={() => openConfirmedOrSellerWhatsApp(
                   order.sellerWhatsapp,
-                  `Olá! Preciso de ajuda com o KYC do pedido #${order.id}.`,
+                  `Olá! Preciso de ajuda com o KYC do pedido #${orderRef}.`,
                   (message) => toast.error(message),
                 )}
                 className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-green-600 transition-colors"
