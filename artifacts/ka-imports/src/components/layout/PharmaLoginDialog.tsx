@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { useLocation } from "wouter";
 import { saveCustomerToken } from "@/lib/customer-auth";
 import { getStoredReferralCode } from "@/lib/affiliate";
 import { StoreWordmark } from "@/components/layout/StoreWordmark";
@@ -38,6 +39,7 @@ export function PharmaLoginDialog({
   const [document, setDocument] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [, setLocation] = useLocation();
 
   useEffect(() => {
     if (!open) return;
@@ -184,16 +186,30 @@ export function PharmaLoginDialog({
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === "login" ? "Entrar" : "Criar conta"}
           </button>
         </form>
+        {mode === "login" ? (
+          <button
+            type="button"
+            className="mt-4 flex min-h-11 w-full items-center justify-center px-2 text-center text-sm text-neutral-500"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+              setLocation("/recuperar-senha");
+            }}
+          >
+            Esqueci minha senha
+          </button>
+        ) : null}
         <button
           type="button"
-          className="mt-4 flex min-h-11 w-full items-center justify-center px-2 text-center text-sm text-neutral-500"
+          className={`${mode === "login" ? "" : "mt-4 "}flex min-h-11 w-full items-center justify-center px-2 text-center text-sm text-neutral-500`}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
             setMode((current) => (current === "login" ? "register" : "login"));
           }}
         >
-          {mode === "login" ? "Esqueci ou ainda não tenho senha" : "Já tenho conta"}
+          {mode === "login" ? "Ainda não tenho conta" : "Já tenho conta"}
         </button>
       </div>
     </div>

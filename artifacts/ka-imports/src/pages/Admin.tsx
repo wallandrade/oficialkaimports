@@ -2766,6 +2766,10 @@ export default function Admin() {
   const [brevoApiKey, setBrevoApiKey] = useState("");
   const [brevoConfigured, setBrevoConfigured] = useState(false);
   const [brevoTesting, setBrevoTesting] = useState(false);
+  const [brevoSenderEmail, setBrevoSenderEmail] = useState("");
+  const [brevoSenderName, setBrevoSenderName] = useState("");
+  const [brevoSenderSaving, setBrevoSenderSaving] = useState(false);
+  const [brevoPasswordResetReady, setBrevoPasswordResetReady] = useState(false);
   const [clientErrors, setClientErrors] = useState<ClientErrorEvent[]>([]);
   const [clientErrorsLoading, setClientErrorsLoading] = useState(false);
   const sseRef = useRef<EventSource | null>(null);
@@ -5351,8 +5355,16 @@ export default function Admin() {
     try {
       const res = await fetch(`${BASE}/api/admin/brevo/config`, { headers: authHeaders() });
       if (res.ok) {
-        const data = await res.json() as { configured?: boolean };
+        const data = await res.json() as {
+          configured?: boolean;
+          senderEmail?: string | null;
+          senderName?: string | null;
+          passwordResetReady?: boolean;
+        };
         setBrevoConfigured(!!data.configured);
+        setBrevoSenderEmail(data.senderEmail || "");
+        setBrevoSenderName(data.senderName || "");
+        setBrevoPasswordResetReady(!!data.passwordResetReady);
       }
     } catch { /* ignore */ }
   }, []);
@@ -5372,6 +5384,7 @@ export default function Admin() {
       }
       setBrevoConfigured(true);
       setBrevoApiKey("");
+      setBrevoPasswordResetReady(!!brevoSenderEmail.trim());
       toast.success("API Brevo configurada e testada com sucesso!");
     } catch (err) {
       console.error(err);
@@ -5379,7 +5392,30 @@ export default function Admin() {
     } finally {
       setBrevoTesting(false);
     }
-  }, [brevoApiKey]);
+  }, [brevoApiKey, brevoSenderEmail]);
+
+  const saveBrevoSender = useCallback(async () => {
+    setBrevoSenderSaving(true);
+    try {
+      const res = await fetch(`${BASE}/api/admin/brevo/config`, {
+        method: "PUT",
+        headers: authHeaders() as HeadersInit,
+        body: JSON.stringify({ senderEmail: brevoSenderEmail.trim(), senderName: brevoSenderName.trim() }),
+      });
+      const data = await res.json().catch(() => ({})) as { message?: string; error?: string; warning?: string | null };
+      if (!res.ok) {
+        toast.error(data.message || data.error || "Erro ao salvar remetente.");
+        return;
+      }
+      setBrevoPasswordResetReady(brevoConfigured && !!brevoSenderEmail.trim());
+      if (data.warning) toast.warning(data.warning);
+      else toast.success("Remetente salvo.");
+    } catch {
+      toast.error("Erro ao salvar remetente.");
+    } finally {
+      setBrevoSenderSaving(false);
+    }
+  }, [brevoSenderEmail, brevoSenderName, brevoConfigured]);
 
   const fetchClientErrors = useCallback(async () => {
     setClientErrorsLoading(true);
@@ -12746,6 +12782,13 @@ export default function Admin() {
               brevoConfigured={brevoConfigured}
               brevoTesting={brevoTesting}
               onTestBrevoConnection={testBrevoConnection}
+              brevoSenderEmail={brevoSenderEmail}
+              setBrevoSenderEmail={setBrevoSenderEmail}
+              brevoSenderName={brevoSenderName}
+              setBrevoSenderName={setBrevoSenderName}
+              brevoSenderSaving={brevoSenderSaving}
+              onSaveBrevoSender={saveBrevoSender}
+              brevoPasswordResetReady={brevoPasswordResetReady}
               webhookPixUrl={webhookUrl}
             />
           </div>
@@ -22601,7 +22644,7 @@ function ImageUploadCard({
   );
 }
 
-function ConfiguracoesPanel({ adminTenantId, settings, loading, products, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, onReloadSettings, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, webhookPixUrl }: {
+function ConfiguracoesPanel({ adminTenantId, settings, loading, products, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, onReloadSettings, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, brevoSenderEmail, setBrevoSenderEmail, brevoSenderName, setBrevoSenderName, brevoSenderSaving, onSaveBrevoSender, brevoPasswordResetReady, webhookPixUrl }: {
   adminTenantId: string;
   settings: Record<string, string>;
   loading: Record<string, boolean>;
@@ -22618,6 +22661,13 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
   brevoConfigured: boolean;
   brevoTesting: boolean;
   onTestBrevoConnection: () => void;
+  brevoSenderEmail: string;
+  setBrevoSenderEmail: (v: string) => void;
+  brevoSenderName: string;
+  setBrevoSenderName: (v: string) => void;
+  brevoSenderSaving: boolean;
+  onSaveBrevoSender: () => void;
+  brevoPasswordResetReady: boolean;
   webhookPixUrl: string;
 }) {
   const [sitePw, setSitePw] = useState(settings["site_password"] ?? "");
@@ -23836,7 +23886,7 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
             Integração Brevo
           </h2>
           <p className="text-muted-foreground text-sm">
-            Configure sua API key do Brevo para habilitar sincronização de clientes e campanhas.
+            Configure sua API key do Brevo para sincronizar clientes, campanhas e enviar o e-mail de "Esqueci minha senha".
           </p>
         </div>
 
@@ -23870,6 +23920,55 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
             {brevoTesting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <CheckCircle className="w-4 h-4 mr-2" />}
             Testar e salvar API
           </Button>
+        </div>
+
+        <div className="border-t border-border/60 pt-4 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold">E-mail de "Esqueci minha senha"</h3>
+            <p className="text-xs text-muted-foreground">
+              O cliente recebe o link para criar uma senha nova saindo deste remetente. Ele precisa estar cadastrado e confirmado em Brevo &gt; Senders.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="block text-xs font-medium">E-mail remetente</span>
+              <input
+                type="email"
+                value={brevoSenderEmail}
+                onChange={(e) => setBrevoSenderEmail(e.target.value)}
+                placeholder="contato@ka-imports.com"
+                className="w-full h-10 px-3 rounded-xl border-2 border-border outline-none focus:border-primary text-sm"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="block text-xs font-medium">Nome do remetente</span>
+              <input
+                type="text"
+                value={brevoSenderName}
+                onChange={(e) => setBrevoSenderName(e.target.value)}
+                placeholder="Ka Imports"
+                maxLength={70}
+                className="w-full h-10 px-3 rounded-xl border-2 border-border outline-none focus:border-primary text-sm"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="text-xs">
+              {brevoPasswordResetReady ? (
+                <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+                  <CheckCircle className="w-3 h-3" /> Recuperação de senha ativa
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                  <AlertTriangle className="w-3 h-3" /> Falta {brevoConfigured ? "o remetente" : "a API key e o remetente"}
+                </span>
+              )}
+            </div>
+            <Button variant="outline" onClick={onSaveBrevoSender} disabled={brevoSenderSaving || !brevoConfigured}>
+              {brevoSenderSaving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <CheckCircle className="w-4 h-4 mr-2" />}
+              Salvar remetente
+            </Button>
+          </div>
         </div>
       </div>
 

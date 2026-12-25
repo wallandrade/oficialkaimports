@@ -144,3 +144,82 @@ export async function testBrevoConnection(apiKey: string): Promise<{ ok: boolean
     };
   }
 }
+
+export const BREVO_SENDER_EMAIL_KEY = "brevo_sender_email";
+export const BREVO_SENDER_NAME_KEY = "brevo_sender_name";
+const BREVO_DEFAULT_SENDER_NAME = "Ka Imports";
+
+export type BrevoTransactionalConfig =
+  | { ok: true; apiKey: string; senderEmail: string; senderName: string }
+  | { ok: false; reason: "missing_api_key" | "missing_sender_email" };
+
+/** Chave e remetente salvos no card "Integração Brevo" do admin. */
+export async function getBrevoTransactionalConfig(): Promise<BrevoTransactionalConfig> {
+  const apiKey = await getSettingValue("brevo_api_key");
+  if (!apiKey) return { ok: false, reason: "missing_api_key" };
+  const senderEmail = (await getSettingValue(BREVO_SENDER_EMAIL_KEY)).toLowerCase();
+  if (!senderEmail) return { ok: false, reason: "missing_sender_email" };
+  const senderName = (await getSettingValue(BREVO_SENDER_NAME_KEY)) || BREVO_DEFAULT_SENDER_NAME;
+  return { ok: true, apiKey, senderEmail, senderName };
+}
+
+/**
+ * E-mail transacional pelo Brevo (POST /v3/smtp/email).
+ * O remetente precisa estar cadastrado e ativo em Brevo > Senders.
+ * O erro devolvido traz só o status e o código do Brevo, sem e-mail de cliente.
+ */
+export async function sendBrevoTransactionalEmail(input: {
+  config: { apiKey: string; senderEmail: string; senderName: string };
+  to: { email: string; name?: string };
+  subject: string;
+  htmlContent: string;
+  textContent: string;
+  tag?: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": input.config.apiKey,
+        accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        sender: { email: input.config.senderEmail, name: input.config.senderName },
+        to: [{ email: input.to.email, ...(input.to.name ? { name: input.to.name } : {}) }],
+        subject: input.subject,
+        htmlContent: input.htmlContent,
+        textContent: input.textContent,
+        ...(input.tag ? { tags: [input.tag] } : {}),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as { code?: unknown };
+      const code = typeof data.code === "string" ? data.code.slice(0, 64) : "unknown";
+      return { ok: false, error: `HTTP ${response.status} (${code})` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.name : "request_failed" };
+  }
+}
+
+/** Remetentes ativos na conta Brevo, para avisar no admin se o e-mail não está lá. */
+export async function listActiveBrevoSenders(apiKey: string): Promise<string[] | null> {
+  try {
+    const response = await fetch("https://api.brevo.com/v3/senders", {
+      method: "GET",
+      headers: { "api-key": apiKey, accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => ({}))) as { senders?: Array<{ email?: unknown; active?: unknown }> };
+    return (data.senders || [])
+      .filter((sender) => sender.active !== false)
+      .map((sender) => String(sender.email || "").trim().toLowerCase())
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
+}

@@ -15,6 +15,7 @@ export const NON_SELLER_ROOT_SEGMENTS = new Set([
   "suporte",
   "frete",
   "corrigir-entrega",
+  "recuperar-senha",
   "rifas",
   "grupo2",
   "minha-conta",

@@ -230,6 +230,14 @@ export default function CustomerLogin() {
           </Button>
         </form>
 
+        {mode === "login" ? (
+          <div className="text-center mt-4">
+            <Link href="/recuperar-senha" className="text-sm font-medium text-primary hover:underline">
+              Esqueci minha senha
+            </Link>
+          </div>
+        ) : null}
+
         <div className="text-center mt-6">
           <Link href="/" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
             Voltar para a loja
