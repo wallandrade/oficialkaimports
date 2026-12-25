@@ -17,12 +17,22 @@ export function isDeliveryCorrectionPath(location: string): boolean {
   return path === "/corrigir-entrega" || path.startsWith("/corrigir-entrega/");
 }
 
+/**
+ * Link do e-mail de "esqueci a senha": a página não pode esperar a senha do site,
+ * senão o token do link se perde enquanto o cadeado aparece.
+ */
+export function isPasswordResetPath(location: string): boolean {
+  const path = location.split("?")[0]?.split("#")[0] || "";
+  return path === "/recuperar-senha" || path.startsWith("/recuperar-senha/");
+}
+
 /** Rotas que o SitePasswordGate já deixava passar sem esperar a senha do site. */
 export function isSitePasswordExemptPath(location: string): boolean {
   return location.startsWith("/admin")
     || location.startsWith("/kyc")
     || isPaymentPath(location)
-    || isDeliveryCorrectionPath(location);
+    || isDeliveryCorrectionPath(location)
+    || isPasswordResetPath(location);
 }
 
 export function shouldMountStorefrontWidgets(input: {

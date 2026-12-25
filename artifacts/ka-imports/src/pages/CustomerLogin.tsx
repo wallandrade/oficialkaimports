@@ -230,7 +230,7 @@ export default function CustomerLogin() {
           </Button>
         </form>
 
-        {mode === "login" ? (
+        {mode === "login" && isMainStoreFromSettings(siteSettings) ? (
           <div className="text-center mt-4">
             <Link href="/recuperar-senha" className="text-sm font-medium text-primary hover:underline">
               Esqueci minha senha

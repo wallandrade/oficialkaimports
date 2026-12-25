@@ -4,22 +4,36 @@ import { Loader2, Lock, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { saveCustomerToken } from "@/lib/customer-auth";
+import { fetchPublicSiteSettings } from "@/lib/public-settings";
+import { isMainStoreFromSettings } from "@/lib/store-theme-preset";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const MIN_PASSWORD = 8;
 
+const TOKEN_STORAGE_KEY = "passwordResetToken";
+
 /**
  * O link do e-mail traz o token no fragmento (#token=...).
- * Lemos uma vez e tiramos da barra do navegador na hora.
+ * Ele vai para o sessionStorage desta aba e sai da barra do navegador.
+ * Se a página desmontar e voltar (por exemplo, depois da senha do site),
+ * o token continua lá até a senha nova ser salva ou o link ser recusado.
  */
 function takeResetTokenFromLocation(): string {
   if (typeof window === "undefined") return "";
   const hash = String(window.location.hash || "").replace(/^#/, "");
-  const token = new URLSearchParams(hash).get("token")?.trim() || "";
+  const fromHash = new URLSearchParams(hash).get("token")?.trim() || "";
+  if (fromHash) {
+    try { sessionStorage.setItem(TOKEN_STORAGE_KEY, fromHash); } catch { /* sem storage: fica só na memória */ }
+  }
   if (hash) {
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }
-  return token;
+  if (fromHash) return fromHash;
+  try { return sessionStorage.getItem(TOKEN_STORAGE_KEY)?.trim() || ""; } catch { return ""; }
+}
+
+function forgetResetToken(): void {
+  try { sessionStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* nada a limpar */ }
 }
 
 type ApiAnswer = { ok?: boolean; token?: string; message?: string; error?: string };
@@ -46,6 +60,20 @@ export default function RecuperarSenha() {
   const [loading, setLoading] = useState(false);
   const [sentMessage, setSentMessage] = useState("");
   const [linkError, setLinkError] = useState("");
+  const [siteSettings, setSiteSettings] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("siteSettings") || "{}"); } catch { return {}; }
+  });
+  const isMainStore = isMainStoreFromSettings(siteSettings);
+
+  useEffect(() => {
+    fetchPublicSiteSettings()
+      .then((data) => {
+        if (!data) return;
+        localStorage.setItem("siteSettings", JSON.stringify(data));
+        setSiteSettings(data);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     document.title = token ? "Criar senha nova" : "Esqueci minha senha";
@@ -62,6 +90,10 @@ export default function RecuperarSenha() {
       const { status, data } = await postJson("/api/auth/password-reset/request", { email: email.trim() });
       if (status === 200 && data?.ok) {
         setSentMessage(data.message || "Se existir uma conta com esse e-mail, enviamos um link.");
+        return;
+      }
+      if (data?.error === "PASSWORD_RESET_UNAVAILABLE") {
+        setLinkError(data.message || "Esta loja não tem recuperação de senha por e-mail. Fale com a loja.");
         return;
       }
       toast.error(data?.message || "Não foi possível pedir o link agora. Tente de novo.");
@@ -86,12 +118,14 @@ export default function RecuperarSenha() {
     try {
       const { status, data } = await postJson("/api/auth/password-reset/confirm", { token, password });
       if (status === 200 && data?.ok && data.token) {
+        forgetResetToken();
         saveCustomerToken(data.token);
         toast.success("Senha nova salva. Você já está na sua conta.");
         setLocation("/minha-conta/pedidos");
         return;
       }
       if (data?.error === "INVALID_RESET_LINK") {
+        forgetResetToken();
         setLinkError(data.message || "Este link não vale mais. Peça um novo.");
         return;
       }
@@ -104,6 +138,8 @@ export default function RecuperarSenha() {
   }
 
   const showNewPasswordForm = Boolean(token) && !linkError;
+  // Fora da loja principal não existe envio de e-mail; um link já recebido ainda pode ser usado.
+  const unavailable = !isMainStore && !token;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-slate-100 to-slate-200 flex items-center justify-center px-4 py-10">
@@ -157,6 +193,10 @@ export default function RecuperarSenha() {
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Salvar senha nova"}
             </Button>
           </form>
+        ) : unavailable ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
+            Esta loja ainda não tem recuperação de senha por e-mail. Fale com a loja para trocar sua senha.
+          </div>
         ) : sentMessage ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-800">{sentMessage}</div>

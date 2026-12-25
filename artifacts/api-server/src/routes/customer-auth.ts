@@ -18,6 +18,7 @@ import { parseOptionalCustomerDocument } from "../lib/customer-document";
 import { attachGuestOrdersForCustomer } from "../lib/customer-guest-orders";
 import { ensureGuestCustomerAccount, isUnsetCustomerPassword, parseGuestCustomerEmail, pickTenantCustomer } from "../lib/customer-guest-account";
 import { isDuplicateDatabaseError } from "../lib/safe-log";
+import { isMainStoreTenant } from "../lib/tenant-store-scope";
 import { createAdminLoginLimiter, type AdminLoginKeys } from "../lib/admin-login-limit";
 import { confirmPasswordReset, processPasswordResetRequest } from "../lib/customer-password-reset";
 import {
@@ -300,6 +301,16 @@ router.post("/auth/login", async (req, res) => {
 router.post("/auth/password-reset/request", async (req, res) => {
   const tenantId = await requirePublicTenantId(req, res);
   if (!tenantId) return;
+  // O e-mail sai pela chave e pelo remetente da loja principal. Na filial a tela
+  // diz que não existe, em vez de prometer um link que nunca vai chegar.
+  // Isso só conta como a loja está configurada, não quem tem conta.
+  if (!isMainStoreTenant(tenantId)) {
+    res.status(404).json({
+      error: "PASSWORD_RESET_UNAVAILABLE",
+      message: "Esta loja ainda não tem recuperação de senha por e-mail. Fale com a loja para trocar sua senha.",
+    });
+    return;
+  }
   const email = normalizeResetEmail((req.body as { email?: unknown } | undefined)?.email);
   if (!email) {
     res.status(400).json({ error: "INVALID_INPUT", message: "Informe um e-mail válido." });

@@ -19,6 +19,8 @@ test("rotas isentas continuam fora da senha do site", () => {
     "/payment-link/xyz",
     "/corrigir-entrega",
     "/corrigir-entrega?token=abc",
+    "/recuperar-senha",
+    "/recuperar-senha#token=abc",
   ]) {
     assert.equal(isSitePasswordExemptPath(location), true, location);
   }
