@@ -1,3 +1,5 @@
+import crypto from "crypto";
+
 import { normalizePersonName } from "./bank-statement-reconcile";
 import { BANCO_MCP_FITID_PREFIX, bancoMcpTransactionToCredit } from "./banco-mcp-pix";
 import { CHAVE_DEPOSIT_WINDOW_DAYS } from "./pix-chave-deposits";
@@ -21,12 +23,17 @@ import { pixAmountMatchesParity } from "./pix-chave";
  *   OFX × Banco MCP) já é depósito de um pedido mais antigo.
  * - conferido: depósito ok/100% gravado com o valor do pedido.
  * - divergente: depósito gravado com valor diferente; Pix livre com o valor
- *   exato e o nome do cliente (ou, no Pix pela chave, só o valor exato)
+ *   exato e o nome (ou o CPF) do cliente (ou, no Pix pela chave, só o valor exato)
  *   ainda sem depósito gravado; Pix livre com o nome do cliente e valor
  *   MAIOR; ou Pix livre com o valor exato e OUTRO nome.
- * - parcial: Pix livre com o nome do cliente e valor MENOR que o pedido
+ * - parcial: Pix livre com o nome (ou o CPF) do cliente e valor MENOR que o pedido
  *   (só sugestão).
  * - pendente: nada disso.
+ *
+ * CPF: o CPF/CNPJ do pagador que vem do Banco MCP só serve pra comparar
+ * com o do pedido (ajuda quando o nome no Pix é outro). Os dois viram uma
+ * chave HMAC com segredo aleatório do processo; o número não é gravado,
+ * não vai na resposta da API, não é logado e não aparece na tela.
  *
  * "Não identificado": Pix do extrato (dentro do período) que não virou
  * depósito, não serve de sugestão pra nenhum pedido da Ka e tem cara de Ka:
@@ -57,6 +64,11 @@ export type PixReconOrder = {
   hasProof: boolean;
   /** Hash do comprovante anexado (pra achar o mesmo arquivo em outro pedido). */
   proofHash: string | null;
+  /**
+   * Chave do CPF/CNPJ do pedido (HMAC com segredo do processo, ver
+   * documentTag). Só pra comparar com o do pagador; nunca sai na resposta.
+   */
+  clientDocTag: string | null;
 };
 
 /** Pix recebido no Inter (leitura do Banco MCP). `id` é o FITID "bmcp:…". */
@@ -66,6 +78,8 @@ export type PixReconLine = {
   postedTime: string | null;
   amountCents: number;
   payerName: string | null;
+  /** Chave do CPF/CNPJ do pagador (mesma documentTag). Só pra comparar; nunca sai na resposta. */
+  payerDocTag: string | null;
 };
 
 /** Depósito ok/100% já gravado (tabela de depósitos e resumo do pedido). */
@@ -215,6 +229,53 @@ export function sameDepositAcrossSources(
   return a === b;
 }
 
+/** Segredo do processo: a chave do CPF não serve fora desta rodada do servidor. */
+const DOC_TAG_PEPPER = crypto.randomBytes(32);
+
+/**
+ * CPF (11 dígitos) ou CNPJ (14) → chave só pra comparar (HMAC-SHA256 com
+ * segredo aleatório do processo). Mascarado, incompleto ou todo igual
+ * ("000…"): null. O número em si não é guardado, logado nem devolvido.
+ */
+export function documentTag(raw: unknown, pepper: Buffer = DOC_TAG_PEPPER): string | null {
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  if (digits.length !== 11 && digits.length !== 14) return null;
+  if (/[*xX]/.test(String(raw ?? ""))) return null;
+  if (/^(\d)\1+$/.test(digits)) return null;
+  return crypto.createHmac("sha256", pepper).update(digits).digest("hex").slice(0, 32);
+}
+
+/** CPF/CNPJ do pagador na transação crua da Pluggy (paymentData.payer.documentNumber). */
+function rawPayerDocument(raw: unknown): unknown {
+  const tx = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+  const payment = tx?.paymentData && typeof tx.paymentData === "object" ? tx.paymentData as Record<string, unknown> : null;
+  const payer = payment?.payer && typeof payment.payer === "object" ? payment.payer as Record<string, unknown> : null;
+  const doc = payer?.documentNumber;
+  if (doc && typeof doc === "object") return (doc as Record<string, unknown>).value;
+  return doc;
+}
+
+/** O pagador do Pix é o cliente do pedido: pelo nome ou pelo mesmo CPF/CNPJ. */
+export function payerIsClient(
+  order: Pick<PixReconOrder, "clientName" | "clientDocTag">,
+  line: Pick<PixReconLine, "payerName" | "payerDocTag">,
+): boolean {
+  if (order.clientDocTag && line.payerDocTag && order.clientDocTag === line.payerDocTag) return true;
+  return payerNameMatches(order.clientName, line.payerName);
+}
+
+/** "o nome" ou, quando só o documento bate, "o CPF" (só a palavra; o número nunca vai pra tela). */
+function matchedBy(order: Pick<PixReconOrder, "clientName" | "clientDocTag">, line: Pick<PixReconLine, "payerName" | "payerDocTag">): string {
+  return !payerNameMatches(order.clientName, line.payerName) && sameDocument(order, line) ? "o CPF" : "o nome";
+}
+
+function sameDocument(
+  order: Pick<PixReconOrder, "clientDocTag">,
+  line: Pick<PixReconLine, "payerDocTag">,
+): boolean {
+  return Boolean(order.clientDocTag && line.payerDocTag && order.clientDocTag === line.payerDocTag);
+}
+
 const SP_TIME = new Intl.DateTimeFormat("en-GB", {
   timeZone: "America/Sao_Paulo",
   hour: "2-digit",
@@ -227,7 +288,7 @@ const SP_TIME = new Intl.DateTimeFormat("en-GB", {
  * grava depósito). Hora em Brasília; data sem hora (meia-noite UTC
  * exata) fica sem hora.
  */
-export function linesFromBancoMcpTransactions(rawList: unknown[]): PixReconLine[] {
+export function linesFromBancoMcpTransactions(rawList: unknown[], pepper: Buffer = DOC_TAG_PEPPER): PixReconLine[] {
   const out: PixReconLine[] = [];
   const seen = new Set<string>();
   for (const raw of rawList) {
@@ -244,6 +305,7 @@ export function linesFromBancoMcpTransactions(rawList: unknown[]): PixReconLine[
       postedTime: Number.isFinite(at) && !dateOnly ? SP_TIME.format(new Date(at)) : null,
       amountCents: credit.amountCents,
       payerName: credit.payerName,
+      payerDocTag: documentTag(rawPayerDocument(raw), pepper),
     });
   }
   return out;
@@ -384,7 +446,7 @@ export function buildPixReconciliation(input: PixReconInput): PixReconResult {
   // na janela do pedido) não é "não identificado", mesmo sem virar sugestão.
   // Pelo valor exato, só conta pedido que ficou sem Pix.
   const possibleForSomeOrder = (line: PixReconLine): boolean =>
-    openOrders.some((order) => inOrderWindow(order, line) && payerNameMatches(order.clientName, line.payerName))
+    openOrders.some((order) => inOrderWindow(order, line) && payerIsClient(order, line))
     || ordersWithoutPix.some((order) => inOrderWindow(order, line) && line.amountCents === order.totalCents);
 
   const unidentified: PixReconUnidentified[] = freeLines
@@ -436,7 +498,7 @@ function isSettledOrder(order: PixReconOrder, duplicates: Map<string, string>): 
 /** Pix com o valor exato e que é deste pedido: nome do cliente, ou Pix pela chave com centavos de identificação. */
 function isExactOwn(order: PixReconOrder, line: PixReconLine): boolean {
   if (line.amountCents !== order.totalCents) return false;
-  if (payerNameMatches(order.clientName, line.payerName)) return true;
+  if (payerIsClient(order, line)) return true;
   return order.isPixChave && order.hasUniqueCents && pixAmountMatchesParity(line.amountCents);
 }
 
@@ -497,18 +559,19 @@ function classifyOrder(
   // exato de outro pedido): é desse pedido, não serve de terceiro aqui.
   const ownedByOtherOrder = (line: PixReconLine): boolean => ctx.exactOwnLineIds.has(line.id)
     || ctx.openOrders.some((other) => other.id !== order.id && ctx.inOrderWindow(other, line)
-      && payerNameMatches(other.clientName, line.payerName));
+      && payerIsClient(other, line));
 
   // 3. Pix com o valor exato e o nome do cliente (ou o valor exato do Pix
   // pela chave), ainda sem depósito gravado
   const exact = candidates.filter((line) => isExactOwn(order, line));
   if (exact.length > 0) {
-    const byName = exact.some((line) => payerNameMatches(order.clientName, line.payerName));
+    const owned = exact.find((line) => payerIsClient(order, line));
+    const by = owned ? matchedBy(order, owned) : null;
     return {
       status: "divergente",
       reason: exact.length > 1
-        ? (byName ? "Há mais de um Pix com o nome e o valor do pedido: a loja não confirma sozinha" : "Há mais de um Pix com o valor exato do pedido: a loja não confirma sozinha")
-        : (byName ? "Pix com o nome e o valor do pedido no extrato, ainda sem confirmação automática" : "Pix com o valor exato do pedido no extrato, ainda sem confirmação automática"),
+        ? (by ? `Há mais de um Pix com ${by} e o valor do pedido: a loja não confirma sozinha` : "Há mais de um Pix com o valor exato do pedido: a loja não confirma sozinha")
+        : (by ? `Pix com ${by} e o valor do pedido no extrato, ainda sem confirmação automática` : "Pix com o valor exato do pedido no extrato, ainda sem confirmação automática"),
       line: lineView(exact[0]!),
       suggestionLineIds: [exact[0]!.id],
     };
@@ -517,14 +580,14 @@ function classifyOrder(
   // 4/5. Mesmo nome, valor diferente
   const sameName = candidates
     .filter((line) => !ctx.exactOwnLineIds.has(line.id) && line.amountCents !== order.totalCents
-      && payerNameMatches(order.clientName, line.payerName))
+      && payerIsClient(order, line))
     .sort((a, b) => b.amountCents - a.amountCents);
   const others = sameName.length > 1 ? ` (e mais ${sameName.length - 1} Pix com o nome do cliente)` : "";
   const smaller = sameName.find((line) => line.amountCents < order.totalCents);
   if (smaller) {
     return {
       status: "parcial",
-      reason: `Pix de ${brl(smaller.amountCents)} com o nome do cliente: faltam ${brl(order.totalCents - smaller.amountCents)}${others}`,
+      reason: `Pix de ${brl(smaller.amountCents)} com ${matchedBy(order, smaller)} do cliente: faltam ${brl(order.totalCents - smaller.amountCents)}${others}`,
       line: lineView(smaller),
       suggestionLineIds: [smaller.id],
     };
@@ -533,7 +596,7 @@ function classifyOrder(
   if (bigger) {
     return {
       status: "divergente",
-      reason: `Pix de ${brl(bigger.amountCents)} com o nome do cliente: valor diferente do pedido${others}`,
+      reason: `Pix de ${brl(bigger.amountCents)} com ${matchedBy(order, bigger)} do cliente: valor diferente do pedido${others}`,
       line: lineView(bigger),
       suggestionLineIds: [bigger.id],
     };

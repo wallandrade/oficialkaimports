@@ -7,6 +7,7 @@ import { moneyToCents } from "./order-bank-deposits-math";
 import { isPixChaveTransactionId, orderPixUniqueCents, pixChaveAllowedTenants } from "./pix-chave";
 import {
   buildPixReconciliation,
+  documentTag,
   linesFromBancoMcpTransactions,
   type PixReconDeposit,
   type PixReconLine,
@@ -18,8 +19,9 @@ import { DEFAULT_TENANT_ID } from "./tenant-context";
 /**
  * Lado com banco e rede da aba Conciliação PIX. SÓ LEITURA: só SELECT no
  * banco da loja e só leitura no Banco MCP (o que ele já tem; nunca pede
- * busca nova ao Inter). Não grava depósito, não marca pago. CPF do pagador
- * não é lido.
+ * busca nova ao Inter). Não grava depósito, não marca pago. O CPF do
+ * pagador (Banco MCP) e o do pedido viram só uma chave HMAC pra comparar
+ * (ver documentTag): não são gravados, devolvidos nem logados.
  *
  * A Ka não guarda as linhas do extrato (a leitura de 1 em 1 min só grava o
  * depósito quando acha o pedido), então a tela lê os Pix do Banco MCP na
@@ -170,6 +172,8 @@ export async function loadPixReconciliation(fromYmd: string, toYmd: string, now:
       id: ordersTable.id,
       orderNumber: ordersTable.orderNumber,
       clientName: ordersTable.clientName,
+      // Só vira chave de comparação (documentTag) aqui; não sai desta função.
+      clientDocument: ordersTable.clientDocument,
       total: ordersTable.total,
       createdAt: ordersTable.createdAt,
       status: ordersTable.status,
@@ -212,6 +216,7 @@ export async function loadPixReconciliation(fromYmd: string, toYmd: string, now:
         hasUniqueCents: orderPixUniqueCents({ pixUniqueCents: row.pixUniqueCents }) !== 0,
         hasProof: Boolean(proofHash),
         proofHash,
+        clientDocTag: documentTag(row.clientDocument),
       };
     });
 

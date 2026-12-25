@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   buildPixReconciliation,
+  documentTag,
   linesFromBancoMcpTransactions,
   payerNameMatches,
   type PixReconDeposit,
@@ -26,6 +27,7 @@ function order(over: Partial<PixReconOrder> & { id: string; totalCents: number }
     hasUniqueCents: false,
     hasProof: false,
     proofHash: null,
+    clientDocTag: null,
     ...over,
   };
 }
@@ -35,6 +37,7 @@ function line(over: Partial<PixReconLine> & { id: string; amountCents: number })
     postedDate: "2026-12-24",
     postedTime: "10:05",
     payerName: "MARIA SILVA",
+    payerDocTag: null,
     ...over,
     id: `bmcp:${over.id}`,
   };
@@ -312,4 +315,88 @@ test("linesFromBancoMcpTransactions: Pix recebido com hora de Brasília, sem dup
   assert.equal(lines[0]!.payerName, "Maria Silva");
   assert.match(lines[0]!.id, /^bmcp:/);
   assert.equal(lines[1]!.postedTime, null);
+});
+
+const PEPPER = Buffer.alloc(32, 7);
+const tag = (doc: string) => documentTag(doc, PEPPER);
+
+test("documentTag: CPF/CNPJ completo vira chave; mascarado, curto ou repetido não", () => {
+  assert.equal(tag("123.456.789-09"), tag("12345678909"));
+  assert.ok(tag("12.345.678/0001-90"));
+  assert.notEqual(tag("12345678909"), tag("12345678900"));
+  assert.equal(tag("***.456.789-**"), null);
+  assert.equal(tag("123456"), null);
+  assert.equal(tag("000.000.000-00"), null);
+  assert.equal(tag(""), null);
+  assert.doesNotMatch(String(tag("12345678909")), /12345678909/);
+});
+
+test("CPF do pagador igual ao do pedido: conta como o cliente mesmo com outro nome", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 74000, clientDocTag: tag("123.456.789-09") })],
+    lines: [line({ id: "a", amountCents: 40000, payerName: "EMPRESA XPTO LTDA", payerDocTag: tag("12345678909") })],
+  }));
+  assert.equal(r.items[0]!.status, "parcial");
+  assert.match(r.items[0]!.reason, /com o CPF do cliente/);
+  assert.equal(r.unidentified.length, 0);
+});
+
+test("CPF e valor do pedido sem depósito gravado = divergente que diz CPF", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 74000, clientDocTag: tag("12345678909") })],
+    lines: [line({ id: "a", amountCents: 74000, payerName: "JOAO PEREIRA", payerDocTag: tag("12345678909") })],
+  }));
+  assert.equal(r.items[0]!.status, "divergente");
+  assert.match(r.items[0]!.reason, /Pix com o CPF e o valor do pedido/);
+});
+
+test("CPF diferente não junta Pix e pedido", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 74000, clientDocTag: tag("12345678909") })],
+    lines: [line({ id: "a", amountCents: 40001, payerName: "JOAO PEREIRA", payerDocTag: tag("98765432100") })],
+  }));
+  assert.equal(r.items[0]!.status, "pendente");
+  assert.equal(r.unidentified.length, 1);
+});
+
+test("CPF de outro cliente com pedido: o Pix não vira sugestão de terceiro", () => {
+  const r = buildPixReconciliation(base({
+    orders: [
+      order({ id: "o1", totalCents: 5001, clientName: "Ana Souza", createdAt: "2026-12-23T10:00:00.000Z" }),
+      order({ id: "o2", totalCents: 9001, clientName: "Bia Lima", clientDocTag: tag("12345678909") }),
+    ],
+    lines: [line({ id: "a", amountCents: 5001, payerName: "OUTRO NOME", payerDocTag: tag("12345678909") })],
+  }));
+  const byId = new Map(r.items.map((i) => [i.orderId, i]));
+  assert.equal(byId.get("o1")!.status, "pendente");
+  assert.equal(byId.get("o2")!.status, "parcial");
+});
+
+test("o CPF (nem a chave) não sai no resultado", () => {
+  const docTag = tag("12345678909")!;
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 74000, clientDocTag: docTag })],
+    lines: [
+      line({ id: "a", amountCents: 74000, payerDocTag: docTag }),
+      line({ id: "b", amountCents: 12345, payerName: "FULANO", payerDocTag: tag("98765432100") }),
+    ],
+  }));
+  const json = JSON.stringify(r);
+  assert.doesNotMatch(json, /12345678909|98765432100/);
+  assert.equal(json.includes(docTag), false);
+  assert.doesNotMatch(json, /DocKey|document/i);
+});
+
+test("linesFromBancoMcpTransactions: CPF do pagador vira a mesma chave do pedido", () => {
+  const lines = linesFromBancoMcpTransactions([{
+    id: "p1",
+    providerId: "inter-9",
+    type: "CREDIT",
+    operationType: "PIX",
+    status: "POSTED",
+    amount: 10.01,
+    date: "2026-12-24T13:05:00.000Z",
+    paymentData: { payer: { name: "Maria Silva", documentNumber: { type: "CPF", value: "123.456.789-09" } } },
+  }], PEPPER);
+  assert.equal(lines[0]!.payerDocTag, tag("12345678909"));
 });
