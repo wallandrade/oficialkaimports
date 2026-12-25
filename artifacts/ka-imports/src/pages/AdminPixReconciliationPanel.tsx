@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Loader2, RefreshCw, Wallet } from "lucide-react";
 import { toast } from "sonner";
@@ -53,7 +53,7 @@ type ReconResponse = {
     unidentifiedCents: number;
     counts: Record<ReconStatus, number> & { total: number; unidentified: number };
   };
-  statement: { status: "ok" | "off" | "error"; reason: string | null; readAt: string | null };
+  statement: { status: "ok" | "off" | "error"; reason: string | null; readAt: string | null; retryAt?: string | null };
   coverage: { lastPixDate: string | null; lastPixTime: string | null };
   linesTruncated: boolean;
   message?: string;
@@ -125,6 +125,12 @@ function lineText(line: LineView): string {
   return `Pix ${money(line.amountCents)} de ${line.payerName || "sem nome"}${doc} · ${when} · ${sourceLabel(line.source)}`;
 }
 
+function formatTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "—";
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(new Date(t));
+}
+
 function statementReasonText(reason: string | null): string {
   if (reason === "api_429") return " (limite de leituras do Banco MCP)";
   if (reason === "api_402") return " (plano do Banco MCP sem acesso)";
@@ -147,28 +153,46 @@ export default function AdminPixReconciliationPanel({ authHeaders, onUnauthorize
   const [filter, setFilter] = useState<Filter>("todos");
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ReconResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Só a resposta do pedido mais novo vale: uma resposta atrasada de outro
+  // período não troca o que está na tela.
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    const isLatest = () => seq === requestSeq.current;
     setLoading(true);
+    setLoadError(null);
+    // Os números de outro período não ficam na tela enquanto este carrega.
+    setData((prev) => (prev && prev.fromYmd === fromYmd && prev.toYmd === toYmd ? prev : null));
     try {
       const res = await fetch(
         `${BASE}/api/admin/pix-reconciliation?from=${encodeURIComponent(fromYmd)}&to=${encodeURIComponent(toYmd)}`,
         { headers: authHeaders() as HeadersInit },
       );
-      if (res.status === 401) {
+      if (!isLatest()) return;
+      // A aba só aparece pro admin principal: 401/403 aqui é sessão vencida ou que perdeu o acesso.
+      if (res.status === 401 || res.status === 403) {
         onUnauthorized();
         return;
       }
       const body = (await res.json()) as ReconResponse;
+      if (!isLatest()) return;
       if (!res.ok) {
-        toast.error(body.message || "Erro ao carregar a conciliação PIX.");
+        const message = body.message || "Erro ao carregar a conciliação PIX.";
+        setData(null);
+        setLoadError(message);
+        toast.error(message);
         return;
       }
       setData(body);
     } catch {
+      if (!isLatest()) return;
+      setData(null);
+      setLoadError("Erro ao carregar a conciliação PIX.");
       toast.error("Erro ao carregar a conciliação PIX.");
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   }, [authHeaders, onUnauthorized, fromYmd, toYmd]);
 
@@ -261,11 +285,23 @@ export default function AdminPixReconciliationPanel({ authHeaders, onUnauthorize
           </Button>
         </div>
 
+        {loadError && !data && (
+          <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {loadError} Os números abaixo ficam vazios até carregar de novo.
+          </p>
+        )}
+
+        {data && (
+          <p className="text-xs font-semibold text-foreground">
+            Período mostrado: {formatYmd(data.fromYmd)} a {formatYmd(data.toYmd)}
+          </p>
+        )}
+
         {data && data.statement.status !== "ok" && (
           <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
             {data.statement.status === "off"
               ? "A leitura do Inter (Banco MCP) está desligada neste servidor. Só os depósitos já gravados aparecem; o resto fica como pendente."
-              : `Não deu pra ler o extrato do Inter agora${statementReasonText(data.statement.reason)}. Só os depósitos já gravados aparecem; tente Atualizar em alguns minutos.`}
+              : `Não deu pra ler o extrato do Inter agora${statementReasonText(data.statement.reason)}. Só os depósitos já gravados aparecem; ${data.statement.retryAt ? `a próxima leitura fica liberada às ${formatTime(data.statement.retryAt)}.` : "tente Atualizar em alguns minutos."}`}
           </p>
         )}
 
@@ -315,6 +351,8 @@ export default function AdminPixReconciliationPanel({ authHeaders, onUnauthorize
             <Loader2 className="w-4 h-4 animate-spin" />
             Carregando…
           </div>
+        ) : !data ? (
+          <p className="text-sm text-muted-foreground py-8 text-center">Sem dados deste período. Toque em Atualizar pra tentar de novo.</p>
         ) : filter === "nao_identificados" ? (
           <UnidentifiedList rows={data?.unidentified ?? []} totalCents={data?.totals.unidentifiedCents ?? 0} />
         ) : visibleItems.length === 0 ? (

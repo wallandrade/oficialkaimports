@@ -63,8 +63,8 @@ export type PixReconOrder = {
   hasUniqueCents: boolean;
   /** Tem comprovante anexado. */
   hasProof: boolean;
-  /** Hash do comprovante anexado (pra achar o mesmo arquivo em outro pedido). */
-  proofHash: string | null;
+  /** Hashes de todos os comprovantes anexados (pra achar o mesmo arquivo em outro pedido). */
+  proofHashes: string[];
   /**
    * Chave do CPF/CNPJ do pedido (HMAC com segredo do processo, ver
    * documentTag). Só pra comparar com o do pagador; nunca sai na resposta.
@@ -357,16 +357,14 @@ export function findDuplicateOrders(orders: PixReconOrder[], applied: PixReconDe
   const out = new Map<string, string>();
   const byAge = [...orders].sort(byAgeAsc);
 
+  // Todos os arquivos do pedido contam (o comprovante novo fica em proof_url
+  // e os anteriores em proof_urls).
   const firstByProof = new Map<string, PixReconOrder>();
   for (const order of byAge) {
-    const hash = String(order.proofHash || "").trim();
-    if (!hash) continue;
-    const first = firstByProof.get(hash);
-    if (!first) {
-      firstByProof.set(hash, order);
-      continue;
-    }
-    out.set(order.id, `Mesmo comprovante já anexado no ${orderRef(first)}`);
+    const hashes = [...new Set(order.proofHashes.map((h) => String(h || "").trim()).filter(Boolean))];
+    const first = hashes.map((hash) => firstByProof.get(hash)).find((o) => o && o.id !== order.id);
+    if (first) out.set(order.id, `Mesmo comprovante já anexado no ${orderRef(first)}`);
+    for (const hash of hashes) if (!firstByProof.has(hash)) firstByProof.set(hash, order);
   }
 
   // Mesmo Pix gravado em dois pedidos por origens diferentes (OFX e Banco MCP).
@@ -476,7 +474,9 @@ export function buildPixReconciliation(input: PixReconInput): PixReconResult {
 
   const unidentified: PixReconUnidentified[] = freeLines
     .filter((line) => inPeriod(line.postedDate, input.fromYmd, input.toYmd))
-    .filter((line) => !usedAsSuggestion.has(line.id) && !exactOwnLineIds.has(line.id))
+    // Um Pix exato que sobrou (o pedido já mostra outro) aparece aqui, se não
+    // tiver o nome ou o CPF de um cliente com pedido aberto.
+    .filter((line) => !usedAsSuggestion.has(line.id))
     .filter((line) => !possibleForSomeOrder(line))
     // Centavos pares: Pix pela chave da Yuri na mesma conta.
     .filter((line) => pixAmountMatchesParity(line.amountCents))
@@ -527,6 +527,19 @@ function isExactOwn(order: PixReconOrder, line: PixReconLine): boolean {
   return order.isPixChave && order.hasUniqueCents && pixAmountMatchesParity(line.amountCents);
 }
 
+/**
+ * Pix com o nome/CPF de OUTRO cliente com pedido na janela (ou que é o Pix
+ * exato de outro pedido): é desse pedido, não serve de terceiro aqui.
+ */
+function ownedByOtherOrderFor(
+  order: PixReconOrder,
+  line: PixReconLine,
+  ctx: { exactOwnLineIds: Set<string>; openOrders: PixReconOrder[]; inOrderWindow: (order: PixReconOrder, line: PixReconLine) => boolean },
+): boolean {
+  if (ctx.exactOwnLineIds.has(line.id) && !(isExactOwn(order, line) && ctx.inOrderWindow(order, line))) return true;
+  return ctx.openOrders.some((other) => other.id !== order.id && ctx.inOrderWindow(other, line) && payerIsClient(other, line));
+}
+
 type Decision = {
   status: PixReconStatus;
   reason: string;
@@ -553,6 +566,8 @@ function classifyOrder(
     return { status: "duplicado", reason: ctx.duplicateReason, line: null, suggestionLineIds: [] };
   }
 
+  const candidates = ctx.freeLines.filter((line) => !ctx.taken.has(line.id) && ctx.inOrderWindow(order, line));
+
   // 2. Depósito gravado
   if (hasDoneDeposit(order)) {
     const fitid = String(order.bankDepositFitid || "");
@@ -565,6 +580,23 @@ function classifyOrder(
       source: isBancoMcpFitid(fitid) ? "banco_mcp" : "ofx",
     };
     if (order.bankDepositAmountCents != null && order.bankDepositAmountCents !== order.totalCents) {
+      // Pode faltar (ou sobrar) um Pix: o Pix livre do cliente (nome ou CPF)
+      // aparece neste pedido, senão some da tela.
+      const extra = candidates
+        .filter((l) => payerIsClient(order, l) && !ownedByOtherOrderFor(order, l, ctx))
+        .sort((a, b) => b.amountCents - a.amountCents);
+      const missing = order.totalCents - order.bankDepositAmountCents;
+      const pick = extra.find((l) => l.amountCents === missing) ?? extra[0];
+      if (pick) {
+        const sum = order.bankDepositAmountCents + pick.amountCents;
+        const more = extra.length > 1 ? ` (e mais ${extra.length - 1} Pix com ${matchedBy(order, pick)} do cliente)` : "";
+        return {
+          status: "divergente",
+          reason: `Depósito gravado de ${brl(order.bankDepositAmountCents)} e mais um Pix de ${brl(pick.amountCents)} com ${matchedBy(order, pick)} do cliente${sum === order.totalCents ? ": somados dão o valor do pedido" : `: somados dão ${brl(sum)}`}${more}`,
+          line: lineView(pick),
+          suggestionLineIds: [pick.id],
+        };
+      }
       return {
         status: "divergente",
         reason: `Depósito gravado com valor diferente (${brl(order.bankDepositAmountCents)})`,
@@ -580,12 +612,7 @@ function classifyOrder(
     };
   }
 
-  const candidates = ctx.freeLines.filter((line) => !ctx.taken.has(line.id) && ctx.inOrderWindow(order, line));
-  // Pix com o nome de OUTRO cliente com pedido na janela (ou que é o Pix
-  // exato de outro pedido): é desse pedido, não serve de terceiro aqui.
-  const ownedByOtherOrder = (line: PixReconLine): boolean => ctx.exactOwnLineIds.has(line.id)
-    || ctx.openOrders.some((other) => other.id !== order.id && ctx.inOrderWindow(other, line)
-      && payerIsClient(other, line));
+  const ownedByOtherOrder = (line: PixReconLine): boolean => ownedByOtherOrderFor(order, line, ctx);
 
   // 3. Pix com o valor exato e o nome do cliente (ou o valor exato do Pix
   // pela chave), ainda sem depósito gravado
@@ -593,13 +620,15 @@ function classifyOrder(
   if (exact.length > 0) {
     const owned = exact.find((line) => payerIsClient(order, line));
     const by = owned ? matchedBy(order, owned) : null;
+    // Com vários Pix exatos, mostra o do nome/CPF do cliente.
+    const shown = owned ?? exact[0]!;
     return {
       status: "divergente",
       reason: exact.length > 1
         ? (by ? `Há mais de um Pix com ${by} e o valor do pedido: a loja não confirma sozinha` : "Há mais de um Pix com o valor exato do pedido: a loja não confirma sozinha")
         : (by ? `Pix com ${by} e o valor do pedido no extrato, ainda sem confirmação automática` : "Pix com o valor exato do pedido no extrato, ainda sem confirmação automática"),
-      line: lineView(exact[0]!),
-      suggestionLineIds: [exact[0]!.id],
+      line: lineView(shown),
+      suggestionLineIds: [shown.id],
     };
   }
 

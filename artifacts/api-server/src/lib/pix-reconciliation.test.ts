@@ -27,7 +27,7 @@ function order(over: Partial<PixReconOrder> & { id: string; totalCents: number }
     isPixChave: false,
     hasUniqueCents: false,
     hasProof: false,
-    proofHash: null,
+    proofHashes: [],
     clientDocTag: null,
     ...over,
   };
@@ -88,7 +88,7 @@ test("sem Pix no extrato = pendente; com comprovante anexado o motivo diz isso",
   const r = buildPixReconciliation(base({
     orders: [
       order({ id: "o1", totalCents: 75000 }),
-      order({ id: "o2", totalCents: 76000, clientName: "Ana Souza", hasProof: true, proofHash: "h2", paymentStatus: "completed" }),
+      order({ id: "o2", totalCents: 76000, clientName: "Ana Souza", hasProof: true, proofHashes: ["h2"], paymentStatus: "completed" }),
     ],
   }));
   const byId = new Map(r.items.map((i) => [i.orderId, i]));
@@ -101,8 +101,8 @@ test("sem Pix no extrato = pendente; com comprovante anexado o motivo diz isso",
 test("mesmo comprovante em dois pedidos: o mais novo é duplicado", () => {
   const r = buildPixReconciliation(base({
     orders: [
-      order({ id: "o1", totalCents: 75000, proofHash: "abc", hasProof: true, createdAt: "2026-12-23T13:00:00.000Z" }),
-      order({ id: "o2", totalCents: 75000, proofHash: "abc", hasProof: true, clientName: "Ana Souza" }),
+      order({ id: "o1", totalCents: 75000, proofHashes: ["abc"], hasProof: true, createdAt: "2026-12-23T13:00:00.000Z" }),
+      order({ id: "o2", totalCents: 75000, proofHashes: ["abc"], hasProof: true, clientName: "Ana Souza" }),
     ],
   }));
   const byId = new Map(r.items.map((i) => [i.orderId, i]));
@@ -421,4 +421,52 @@ test("linesFromBancoMcpTransactions: CPF do pagador vira a mesma chave do pedido
   }], PEPPER);
   assert.equal(lines[0]!.payerDocTag, tag("12345678909"));
   assert.equal(lines[0]!.payerDocument, "123.456.789-09");
+});
+
+test("comprovante antigo (proof_urls) repetido em outro pedido também é duplicado", () => {
+  const r = buildPixReconciliation(base({
+    orders: [
+      order({ id: "o1", totalCents: 75000, proofHashes: ["novo1", "velho"], hasProof: true, createdAt: "2026-12-23T13:00:00.000Z" }),
+      order({ id: "o2", totalCents: 75000, proofHashes: ["novo2", "velho"], hasProof: true, clientName: "Ana Souza" }),
+    ],
+  }));
+  const byId = new Map(r.items.map((i) => [i.orderId, i]));
+  assert.equal(byId.get("o1")!.status, "pendente");
+  assert.equal(byId.get("o2")!.status, "duplicado");
+});
+
+test("depósito com valor diferente: o outro Pix do cliente aparece no pedido", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 10000, bankDepositMatchStatus: "ok", bankDepositFitid: "OFX1", bankDepositAmountCents: 6000 })],
+    lines: [line({ id: "a", amountCents: 4000 })],
+    applied: [deposit({ orderId: "o1", fitid: "OFX1", amountCents: 6000, payerName: "OUTRO PAGADOR" })],
+  }));
+  assert.equal(r.items[0]!.status, "divergente");
+  assert.match(r.items[0]!.reason, /Depósito gravado de R\$ 60,00 e mais um Pix de R\$ 40,00 com o nome do cliente: somados dão o valor do pedido/);
+  assert.equal(r.items[0]!.line?.amountCents, 4000);
+  assert.equal(r.unidentified.length, 0);
+});
+
+test("depósito com valor diferente sem outro Pix do cliente continua só divergente", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 10000, bankDepositMatchStatus: "ok", bankDepositFitid: "OFX1", bankDepositAmountCents: 6000 })],
+    lines: [line({ id: "a", amountCents: 4001, payerName: "JOAO PEREIRA" })],
+  }));
+  assert.equal(r.items[0]!.status, "divergente");
+  assert.match(r.items[0]!.reason, /valor diferente \(R\$ 60,00\)/);
+  assert.equal(r.unidentified.length, 1);
+});
+
+test("vários Pix exatos no Pix pela chave: mostra o do nome do cliente; o outro vai pra não identificado", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 7001, isPixChave: true, hasUniqueCents: true })],
+    lines: [
+      line({ id: "a", amountCents: 7001, payerName: "JOAO PEREIRA", postedTime: "09:00" }),
+      line({ id: "b", amountCents: 7001, payerName: "MARIA SILVA", postedTime: "10:00" }),
+    ],
+  }));
+  assert.equal(r.items[0]!.status, "divergente");
+  assert.equal(r.items[0]!.line?.payerName, "MARIA SILVA");
+  assert.match(r.items[0]!.reason, /mais de um Pix com o nome/);
+  assert.deepEqual(r.unidentified.map((u) => u.lineId), ["bmcp:a"]);
 });

@@ -1,8 +1,9 @@
 import { and, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
-import { db, orderBankDepositsTable, ordersTable } from "@workspace/db";
-import { bancoMcpConfig, saoPauloDay } from "./banco-mcp-pix";
+import { db, orderBankDepositsTable, ordersTable, pool } from "@workspace/db";
+import { bancoMcpBackoffMs, bancoMcpConfig, saoPauloDay } from "./banco-mcp-pix";
 import { readBancoMcpTransactions } from "./banco-mcp-sync";
 import { isManualInterDepositOrder } from "./bank-deposit-manual";
+import { mysqlRows } from "./mysql-rows";
 import { moneyToCents } from "./order-bank-deposits-math";
 import { isPixChaveTransactionId, orderPixUniqueCents, pixChaveAllowedTenants } from "./pix-chave";
 import {
@@ -61,6 +62,8 @@ export type PixStatementState = {
   reason: string | null;
   /** Quando os Pix foram lidos do Banco MCP (ISO). */
   readAt: string | null;
+  /** Depois de uma recusa por limite (429) ou plano (402): a tela só lê de novo a partir daqui (ISO). */
+  retryAt: string | null;
 };
 
 export type PixReconciliationResponse = PixReconResult & {
@@ -75,27 +78,42 @@ export type PixReconciliationResponse = PixReconResult & {
 type CachedRead = { at: number; lines: PixReconLine[]; truncated: boolean };
 const readCache = new Map<string, CachedRead>();
 const inFlight = new Map<string, Promise<{ lines: PixReconLine[]; truncated: boolean; state: PixStatementState }>>();
+/** Pausa depois de 429/402 (mesma regra da leitura de 1 em 1 min): sem chamada ao Banco MCP até lá. */
+let pausedUntil = 0;
+let pausedReason: string | null = null;
 
 async function readLines(window: { from: string; to: string }): Promise<{ lines: PixReconLine[]; truncated: boolean; state: PixStatementState }> {
   const config = bancoMcpConfig();
-  if (!config) return { lines: [], truncated: false, state: { status: "off", reason: null, readAt: null } };
+  if (!config) return { lines: [], truncated: false, state: { status: "off", reason: null, readAt: null, retryAt: null } };
   const key = `${window.from}|${window.to}`;
   const cached = readCache.get(key);
   if (cached && Date.now() - cached.at < CACHE_MS) {
-    return { lines: cached.lines, truncated: cached.truncated, state: { status: "ok", reason: null, readAt: new Date(cached.at).toISOString() } };
+    return { lines: cached.lines, truncated: cached.truncated, state: { status: "ok", reason: null, readAt: new Date(cached.at).toISOString(), retryAt: null } };
+  }
+  if (Date.now() < pausedUntil) {
+    return { lines: [], truncated: false, state: { status: "error", reason: pausedReason, readAt: null, retryAt: new Date(pausedUntil).toISOString() } };
   }
   const pending = inFlight.get(key);
   if (pending) return pending;
   const run = (async () => {
     const result = await readBancoMcpTransactions(config, window);
     if (!result.ok) {
-      return { lines: [], truncated: false, state: { status: "error" as const, reason: result.reason, readAt: null } };
+      const pause = bancoMcpBackoffMs(result.reason, result.retryAfterSeconds);
+      if (pause > 0) {
+        pausedUntil = Date.now() + pause;
+        pausedReason = result.reason;
+      }
+      return {
+        lines: [],
+        truncated: false,
+        state: { status: "error" as const, reason: result.reason, readAt: null, retryAt: pause > 0 ? new Date(pausedUntil).toISOString() : null },
+      };
     }
     const lines = linesFromBancoMcpTransactions(result.transactions);
     const at = Date.now();
     for (const [k, v] of readCache) if (at - v.at >= CACHE_MS) readCache.delete(k);
     readCache.set(key, { at, lines, truncated: result.truncated });
-    return { lines, truncated: result.truncated, state: { status: "ok" as const, reason: null, readAt: new Date(at).toISOString() } };
+    return { lines, truncated: result.truncated, state: { status: "ok" as const, reason: null, readAt: new Date(at).toISOString(), retryAt: null } };
   })();
   inFlight.set(key, run);
   try {
@@ -103,6 +121,40 @@ async function readLines(window: { from: string; to: string }): Promise<{ lines:
   } finally {
     inFlight.delete(key);
   }
+}
+
+/**
+ * MD5 de cada comprovante antigo (proof_urls, lista JSON) dos pedidos. Só o
+ * hash sai do banco. JSON inválido conta como lista vazia; se o MySQL não
+ * aceitar, fica só o comprovante mais novo (proof_url).
+ */
+async function loadOlderProofHashes(orderIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  for (let i = 0; i < orderIds.length; i += 500) {
+    const slice = orderIds.slice(i, i + 500);
+    if (!slice.length) continue;
+    try {
+      const rows = mysqlRows(await pool.query(
+        `SELECT o.id AS id, MD5(j.u) AS h
+         FROM orders o
+         JOIN JSON_TABLE(IF(JSON_VALID(o.proof_urls), o.proof_urls, '[]'), '$[*]' COLUMNS (u LONGTEXT PATH '$')) j
+         WHERE o.id IN (?) AND o.proof_urls IS NOT NULL AND o.proof_urls <> '' AND j.u IS NOT NULL AND j.u <> ''`,
+        [slice],
+      ));
+      for (const row of rows) {
+        const id = String(row.id || "");
+        const hash = String(row.h || "");
+        if (!id || !hash) continue;
+        const list = out.get(id) ?? [];
+        list.push(hash);
+        out.set(id, list);
+      }
+    } catch {
+      console.warn("[pix-reconciliation] comprovantes antigos não lidos; só o mais novo conta pra duplicado");
+      return out;
+    }
+  }
+  return out;
 }
 
 function tenantWhere(allowed: Set<string>) {
@@ -187,7 +239,7 @@ export async function loadPixReconciliation(fromYmd: string, toYmd: string, now:
       bankDepositAmount: ordersTable.bankDepositAmount,
       bankDepositPayerName: ordersTable.bankDepositPayerName,
       bankDepositPostedAt: ordersTable.bankDepositPostedAt,
-      // Só um hash do comprovante (pra achar o mesmo arquivo em outro pedido); o arquivo não sai daqui.
+      // Só um hash do comprovante mais novo (pra achar o mesmo arquivo em outro pedido); o arquivo não sai daqui.
       proofHash: sql<string | null>`CASE WHEN ${ordersTable.proofUrl} IS NULL OR ${ordersTable.proofUrl} = '' THEN NULL ELSE MD5(${ordersTable.proofUrl}) END`,
     })
     .from(ordersTable)
@@ -198,10 +250,11 @@ export async function loadPixReconciliation(fromYmd: string, toYmd: string, now:
       tenantWhere(allowed),
     ));
 
-  const orders: PixReconOrder[] = rows
-    .filter((row) => isManualInterDepositOrder({ paymentMethod: row.paymentMethod, transactionId: row.transactionId }))
+  const manualRows = rows.filter((row) => isManualInterDepositOrder({ paymentMethod: row.paymentMethod, transactionId: row.transactionId }));
+  const olderProofs = await loadOlderProofHashes(manualRows.map((row) => row.id));
+  const orders: PixReconOrder[] = manualRows
     .map((row) => {
-      const proofHash = row.proofHash ? String(row.proofHash) : null;
+      const proofHashes = [...new Set([row.proofHash ? String(row.proofHash) : "", ...(olderProofs.get(row.id) ?? [])].filter(Boolean))];
       return {
         id: row.id,
         orderNumber: row.orderNumber ?? null,
@@ -216,8 +269,8 @@ export async function loadPixReconciliation(fromYmd: string, toYmd: string, now:
         bankDepositPostedAt: row.bankDepositPostedAt ?? null,
         isPixChave: isPixChaveTransactionId(row.transactionId),
         hasUniqueCents: orderPixUniqueCents({ pixUniqueCents: row.pixUniqueCents }) !== 0,
-        hasProof: Boolean(proofHash),
-        proofHash,
+        hasProof: proofHashes.length > 0,
+        proofHashes,
         clientDocTag: documentTag(row.clientDocument),
       };
     });
