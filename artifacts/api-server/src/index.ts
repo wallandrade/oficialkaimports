@@ -16,6 +16,7 @@ import { startWhatsappRecoveryJob } from "./lib/whatsapp-recovery-job";
 import { startWhatsappGroupJob } from "./whatsapp-group-job";
 import { startWhatsappOutboundJob } from "./whatsapp-outbound-job";
 import { startBackupWatchdogJob } from "./backup-watchdog-job";
+import { startBancoMcpPixJob } from "./banco-mcp-pix-job";
 import { syncOpenReshipmentsSentFromEnvioEcom } from "./lib/reshipments";
 
 const rawPort = process.env["PORT"];
@@ -66,6 +67,7 @@ async function bootstrap(): Promise<void> {
     startWhatsappGroupJob();
     startWhatsappOutboundJob();
     startBackupWatchdogJob();
+    startBancoMcpPixJob();
     void reconcilePendingOrderLogistics().catch((error) => {
       console.error("[OrderLogistics] Startup reconciliation failed:", error);
     });

@@ -10,6 +10,7 @@
  *   POST /api/webhook/pix/charge/:token/:chargeId
  *   POST /api/webhook/pix        (generic — gateway uses transactionId to match)
  */
+import { isPixChaveTransactionId } from "../lib/pix-chave";
 import { Router, type IRouter } from "express";
 import type { Request } from "express";
 import { db, ordersTable, customChargesTable, raffleReservationsTable } from "@workspace/db";
@@ -99,6 +100,13 @@ async function settleMatchedOrder(notice: PixNotice, authenticated: boolean): Pr
     .limit(1);
   const row = existing[0];
   if (!row) return null;
+
+  // Pix pela chave da loja ("chave_…") não passa por gateway: só o admin
+  // confirma. Nenhum aviso de gateway mexe nesse pedido.
+  if (isPixChaveTransactionId(row.transactionId)) {
+    console.warn("[WEBHOOK] Ignored gateway callback for store-key Pix order");
+    return { httpStatus: 200, body: { ok: true, matched: false, ignored: "pix_chave_manual" } };
+  }
 
   const alreadySettled = row.status === "paid" || row.status === "completed";
   const decision = openSettlement(notice, authenticated, {
@@ -388,6 +396,11 @@ router.post("/webhook/pix/order/:token/:orderId", async (req, res) => {
     const row = rows[0];
     if (!row?.transactionId) {
       res.status(404).json({ ok: false, error: "PIX_SETTLEMENT_REJECTED", reason: "missing_transaction" });
+      return;
+    }
+    if (isPixChaveTransactionId(row.transactionId)) {
+      console.warn("[WEBHOOK] Ignored direct webhook for store-key Pix order");
+      res.json({ ok: true, ignored: "pix_chave_manual" });
       return;
     }
     const decision = openSettlement(notice, true, {

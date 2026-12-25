@@ -36,6 +36,7 @@ import {
 import { applyStoreCreditToOrder } from "../lib/customer-wallet";
 import { addOrderEvent } from "../lib/order-events";
 import { rememberGatewayChargeProof } from "../lib/pix-charge-proof";
+import { issueChavePixForOrder, storePixChaveConfig } from "../lib/pix-chave-store";
 import { assignNextOrganicSeller } from "../lib/seller-round-robin";
 import { applyVariantToOrderItem, parseVariantGroups } from "../lib/product-variants";
 import { consumeFlashReservation, FlashOfferError, resolveCheckoutFlash, unitPriceWithFlash } from "../lib/flash-offers";
@@ -788,6 +789,64 @@ router.post("/checkout/pix", async (req, res) => {
         affiliateCreditUsed,
         storeCreditUsed,
         remainingToPay: 0,
+      });
+      return;
+    }
+
+    // ── Pix pela chave da loja (QR próprio, sem gateway) ───────────────────
+    // Ligado no painel desta loja e com a chave no ambiente: valor exato com
+    // desconto de identificação (centavos únicos, ímpares na Ka), pra o Pix
+    // achar o pedido no extrato lido pelo Banco MCP. Desligado: o gateway de
+    // sempre, sem nenhuma mudança.
+    const chaveConfig = await storePixChaveConfig(tenantId).catch((err) => {
+      console.error(`[CHECKOUT/PIX:${requestId}] Pix chave config error:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (chaveConfig) {
+      let issued;
+      try {
+        issued = await issueChavePixForOrder({
+          config: chaveConfig,
+          orderId,
+          tenantId,
+          baseCents: Math.round(payableAmount * 100),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Erro ao gerar pagamento PIX.";
+        console.error(`[CHECKOUT/PIX:${requestId}] Pix chave error for order ${orderId}:`, msg);
+        await db.update(ordersTable)
+          .set({ status: "cancelled", updatedAt: new Date() })
+          .where(and(eq(ordersTable.id, orderId), eq(ordersTable.tenantId, tenantId)))
+          .catch(() => {});
+        await db.delete(motoboyDeliveryReservationsTable)
+          .where(and(
+            eq(motoboyDeliveryReservationsTable.orderId, orderId),
+            eq(motoboyDeliveryReservationsTable.tenantId, tenantId),
+          ))
+          .catch(() => {});
+        res.status(400).json({ error: "GATEWAY_ERROR", message: "Não foi possível gerar o PIX. Tente novamente." });
+        return;
+      }
+      const chargedAmount = issued.amountCents / 100;
+      console.log(`[CHECKOUT/PIX:${requestId}] Pix chave for order ${orderId} amount=${chargedAmount} uniqueCents=${issued.uniqueCents ?? "none"}`);
+      res.json({
+        orderId,
+        orderNumber: assignedOrderNumber || null,
+        affiliateCode: affiliateUserId ? normalizedAffiliateCode : null,
+        guestAccessToken,
+        isGuestOrder: !customerSession,
+        gatewayProvider: "chave",
+        transactionId: issued.transactionId,
+        status: "PENDING",
+        affiliateCreditUsed,
+        storeCreditUsed,
+        remainingToPay: chargedAmount,
+        pixAmount: chargedAmount,
+        pixUniqueCents: issued.uniqueCents,
+        pixCode: issued.pixCode,
+        pixBase64: issued.qrDataUrl,
+        pixImage: "",
+        expiresAt: new Date(Date.now() + PIX_DURATION_MS).toISOString(),
       });
       return;
     }

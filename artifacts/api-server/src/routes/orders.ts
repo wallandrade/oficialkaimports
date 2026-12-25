@@ -1,3 +1,4 @@
+import { totalWithPixUniqueCents } from "../lib/pix-chave";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { db, pool, ordersTable, customChargesTable, sellersTable, productsTable, siteSettingsTable, tenantSettingsTable, reshipmentsTable, couponsTable, motoboyDeliveryReservationsTable, orderLogisticsAllocationsTable, customerUsersTable, orderShipmentsTable } from "@workspace/db";
@@ -2803,7 +2804,9 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
       honorToggles: false,
     });
     const computedInsuranceAmount = insurance.insuranceAmount;
-    const commercialTotal = insurance.total;
+    // Pix pela chave da loja: o desconto de identificação (centavos, com sinal)
+    // continua no preço na edição, senão o valor deixa de bater com o Pix.
+    const commercialTotal = totalWithPixUniqueCents(insurance.total, current[0].pixUniqueCents);
     const existingStoreCredit = roundMoney(Math.max(0, Number(current[0].storeCreditUsed || 0)));
     const existingAffiliateCredit = roundMoney(Math.max(0, Number(current[0].affiliateCreditUsed || 0)));
     let proofCount = 0;
@@ -3059,7 +3062,7 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       settings: insuranceSettings,
       honorToggles: false,
     });
-    const passTotal = passInsurance.total;
+    const passTotal = totalWithPixUniqueCents(passInsurance.total, current.pixUniqueCents);
     const passDiff = Math.round((passTotal - (paidRef || currentTotal)) * 100) / 100;
     const needsDifferenceCharge = isPaid && passDiff > 0.01;
     const walletCredit = isPaid && passDiff < -0.01 ? Math.round(Math.abs(passDiff) * 100) / 100 : 0;

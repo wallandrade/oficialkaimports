@@ -69,6 +69,8 @@ export const ordersTable = mysqlTable("orders", {
   /** Primeira vez que o pedido ficou paid/completed. Não é o repasse ao vendedor. */
   paidAt: timestamp("paid_at"),
   pixCode: mediumtext("pix_code"),
+  /** Pix pela chave da loja: ajuste de identificação em centavos, com sinal (−1 a −99 = desconto). null = sem ajuste. */
+  pixUniqueCents: int("pix_unique_cents"),
   pixBase64: mediumtext("pix_base64"),
   enviado: boolean("enviado").notNull().default(false),
   /** null = envio normal do card. "shopee" = coluna Envio Shopee. Não muda status, PIX nem estoque. */

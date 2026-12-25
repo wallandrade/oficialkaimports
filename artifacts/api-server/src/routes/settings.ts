@@ -77,6 +77,8 @@ const ALLOWED_KEYS = [
   TENANT_SYNC_PRODUCTS_FROM_LOJA1_KEY,
   TENANT_SUPPLY_MARGIN_PERCENT_KEY,
   TENANT_SUPPLY_MARGIN_FIXED_BRL_KEY,
+  // Pix pela chave da loja (QR próprio); a chave fica no ambiente, não aqui
+  "checkout_store_pix_chave_enabled",
   // Taxas do gateway permitidas
   "gateway_fee_percent",
   "gateway_fee_fixed",
