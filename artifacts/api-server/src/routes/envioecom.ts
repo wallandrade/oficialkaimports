@@ -607,6 +607,7 @@ router.get("/admin/envioecom/accounts", requireAdminAuth, async (req, res) => {
     const stores = admin.isPrimary && admin.tenantId === DEFAULT_TENANT_ID
       ? await listEnvioEcomLoginsByStore()
       : [];
+    res.set("Cache-Control", "no-store");
     res.json({ accounts, stores, configured: accounts.some((account) => account.configured) });
   } catch (err) {
     sendEnvioEcomError(res, err);

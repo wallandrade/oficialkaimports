@@ -34,10 +34,13 @@ export type EnvioEcomAccountPublic = {
   updatedAt?: string;
 };
 
-/** Conta da loja/extra no painel: usuário e senha em claro. Conta `env` continua sem senha. */
+/**
+ * Conta da loja/extra no painel: usuário em claro e só um aviso de que há senha.
+ * A senha gravada nunca volta ao navegador. Conta `env` continua sem e-mail.
+ */
 export type EnvioEcomAccountAdminView = EnvioEcomAccountPublic & {
   email: string | null;
-  password: string | null;
+  passwordSet: boolean;
 };
 
 export type ExtraAccountRow = {
@@ -86,6 +89,12 @@ export function isEnvioEcomAccountConfigured(input: { token?: string; email?: st
   return !!(String(input.token || "").trim() || (String(input.email || "").trim() && String(input.password || "").trim()));
 }
 
+/** Senha em branco (ou só espaços) ao salvar = manter a senha gravada. */
+export function nextEnvioEcomPassword(current: string, patch: string | null | undefined): string {
+  const typed = String(patch ?? "").trim();
+  return typed || String(current || "");
+}
+
 export function toPublicEnvioEcomAccount(account: EnvioEcomAccountAuth): EnvioEcomAccountPublic {
   return {
     id: account.accountId,
@@ -128,12 +137,12 @@ export function toEnvioEcomStoreLogin(input: {
 export function toAdminEnvioEcomAccount(account: EnvioEcomAccountAuth): EnvioEcomAccountAdminView {
   const pub = toPublicEnvioEcomAccount(account);
   if (account.fromEnv) {
-    return { ...pub, email: null, password: null };
+    return { ...pub, email: null, passwordSet: false };
   }
   return {
     ...pub,
     email: String(account.email || "").trim() || null,
-    password: String(account.password || "").trim() || null,
+    passwordSet: !!String(account.password || "").trim(),
   };
 }
 

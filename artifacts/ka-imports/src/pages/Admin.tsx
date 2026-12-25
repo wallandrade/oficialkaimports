@@ -4035,6 +4035,17 @@ export default function Admin() {
       if (res.ok) {
         const data = await res.json() as Record<string, string>;
         setSettings(data);
+        // Versões antigas copiavam estes segredos para o cache da loja ao salvar; tira de lá.
+        try {
+          const cached = JSON.parse(localStorage.getItem("siteSettings") || "{}") as Record<string, string>;
+          const hiddenKeys = ["site_password", "payment_password", "outbound_webhook_secret", "n8n_whatsapp_support_token"];
+          if (hiddenKeys.some((key) => key in cached)) {
+            for (const key of hiddenKeys) delete cached[key];
+            localStorage.setItem("siteSettings", JSON.stringify(cached));
+          }
+        } catch {
+          // ignore storage issues
+        }
         return true;
       }
       if (options?.adminOnly) return false;
@@ -5445,6 +5456,8 @@ export default function Admin() {
         return false;
       }
       const secretSettingKeys = new Set(["gateway_appcnpay_public_key", "gateway_appcnpay_secret_key"]);
+      // A API nunca devolve estes valores; a tela guarda só o marcador, e nada vai para o cache da loja.
+      const hiddenSettingKeys = new Set(["site_password", "payment_password", "outbound_webhook_secret", "n8n_whatsapp_support_token"]);
       const adminOnlySettingKeys = new Set([
         "envioecom_checkout_carrier_priority",
         "shipping_queue_manual_enabled",
@@ -5457,12 +5470,14 @@ export default function Admin() {
       ]);
       setSettings((p) => ({
         ...p,
-        [key]: secretSettingKeys.has(key) && value && !value.startsWith("*")
-          ? `${"*".repeat(Math.max(4, value.length - 4))}${value.slice(-4)}`
-          : value,
+        [key]: hiddenSettingKeys.has(key)
+          ? (value ? "••••••••" : "")
+          : secretSettingKeys.has(key) && value && !value.startsWith("*")
+            ? `${"*".repeat(Math.max(4, value.length - 4))}${value.slice(-4)}`
+            : value,
       }));
 
-      if (!secretSettingKeys.has(key) && !adminOnlySettingKeys.has(key)) {
+      if (!secretSettingKeys.has(key) && !hiddenSettingKeys.has(key) && !adminOnlySettingKeys.has(key)) {
         try {
           const cached = JSON.parse(localStorage.getItem("siteSettings") || "{}") as Record<string, string>;
           const next = { ...cached, [key]: value };

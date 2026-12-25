@@ -5,6 +5,7 @@ import {
   assembleEnvioEcomAccounts,
   isEnvioEcomAccountConfigured,
   maskEmail,
+  nextEnvioEcomPassword,
   orderEnvioEcomAccountsForFallback,
   parseEnvioEcomExtrasJson,
   pickWriteEnvioEcomAccount,
@@ -13,7 +14,7 @@ import {
   toPublicEnvioEcomAccount,
 } from "./envioecom-accounts-core";
 
-test("painel devolve usuário e senha da conta da loja; conta do servidor não", () => {
+test("painel devolve o usuário da conta da loja e só avisa que há senha; conta do servidor não", () => {
   const store = toAdminEnvioEcomAccount({
     accountId: "tenant",
     name: "Conta da loja",
@@ -24,7 +25,9 @@ test("painel devolve usuário e senha da conta da loja; conta do servidor não",
     fromEnv: false,
   });
   assert.equal(store.email, "loja@mail.com");
-  assert.equal(store.password, "senha-loja");
+  assert.equal(store.passwordSet, true);
+  assert.equal("password" in store, false);
+  assert.equal(JSON.stringify(store).includes("senha-loja"), false);
   assert.equal(store.tokenMasked?.endsWith("1234"), true);
   assert.equal("token" in store, false);
 
@@ -38,11 +41,13 @@ test("painel devolve usuário e senha da conta da loja; conta do servidor não",
     fromEnv: true,
   });
   assert.equal(env.email, null);
-  assert.equal(env.password, null);
+  assert.equal(env.passwordSet, false);
+  assert.equal("password" in env, false);
+  assert.equal(JSON.stringify(env).includes("senha-servidor"), false);
   assert.equal(env.emailMasked, "sp••••@mail.com");
 });
 
-test("login da loja traz nome, e-mail e senha e deixa a conta do servidor de fora", () => {
+test("login da loja traz nome e e-mail, esconde a senha e deixa a conta do servidor de fora", () => {
   const store = toEnvioEcomStoreLogin({
     tenantId: "tenant_minas",
     tenantName: "Minas",
@@ -58,9 +63,11 @@ test("login da loja traz nome, e-mail e senha e deixa a conta do servidor de for
   assert.equal(store.tenantName, "Minas");
   assert.equal(store.accounts[0]?.id, "tenant");
   assert.equal(store.accounts[0]?.email, "minas@mail.com");
-  assert.equal(store.accounts[0]?.password, "senha-minas");
+  assert.equal(store.accounts[0]?.passwordSet, true);
   assert.equal(store.accounts[1]?.email, null);
-  assert.equal(store.accounts[1]?.password, null);
+  assert.equal(store.accounts[1]?.passwordSet, false);
+  assert.equal(JSON.stringify(store).includes("senha-minas"), false);
+  assert.equal(store.accounts.some((account) => "password" in account), false);
   assert.equal(store.accounts.some((account) => account.id === "env"), false);
 });
 
@@ -78,6 +85,22 @@ test("GET status/config mascara e-mail e nunca devolve senha", () => {
   assert.equal(publicAccount.tokenMasked?.endsWith("1234"), true);
   assert.equal("password" in publicAccount, false);
   assert.equal("token" in publicAccount, false);
+});
+
+test("conta extra com e-mail e senha: senha nunca sai, só passwordSet", () => {
+  const store = toEnvioEcomStoreLogin({
+    tenantId: "tenant_loja1",
+    tenantName: "Loja 1",
+    settings: {
+      envioecom_accounts: JSON.stringify([
+        { id: "extra-2", name: "Conta 3", email: "c3@mail.com", password: "senha-extra-999", originCep: "01310100" },
+      ]),
+    },
+  });
+  const extra = store.accounts.find((account) => account.id === "extra-2");
+  assert.equal(extra?.email, "c3@mail.com");
+  assert.equal(extra?.passwordSet, true);
+  assert.equal(JSON.stringify(store).includes("senha-extra-999"), false);
 });
 
 test("JSON extra ignora env/tenant e id duplicado", () => {
@@ -135,4 +158,13 @@ test("zero contas configuradas é NONE", () => {
 
 test("mascara e-mail curto", () => {
   assert.equal(maskEmail("ab@mail.com"), "ab••••@mail.com");
+});
+
+test("salvar com senha em branco mantém a senha gravada; senha nova substitui", () => {
+  assert.equal(nextEnvioEcomPassword("senha-gravada", undefined), "senha-gravada");
+  assert.equal(nextEnvioEcomPassword("senha-gravada", null), "senha-gravada");
+  assert.equal(nextEnvioEcomPassword("senha-gravada", ""), "senha-gravada");
+  assert.equal(nextEnvioEcomPassword("senha-gravada", "   "), "senha-gravada");
+  assert.equal(nextEnvioEcomPassword("senha-gravada", " nova-senha "), "nova-senha");
+  assert.equal(nextEnvioEcomPassword("", ""), "");
 });
