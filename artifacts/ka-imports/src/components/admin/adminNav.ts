@@ -34,7 +34,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     id: "financeiro",
     label: "Financeiro",
     icon: "Landmark",
-    items: ["depositos", "extrato", "webhook", "charges", "despesas", "commissions", "sellers", "affiliates"],
+    items: ["depositos", "conciliacaoPix", "extrato", "webhook", "charges", "despesas", "commissions", "sellers", "affiliates"],
   },
   { id: "sistema", label: "Sistema", icon: "Settings", items: ["users", "lojas", "configuracoes"] },
 ];
