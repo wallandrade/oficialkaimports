@@ -11,6 +11,11 @@ import {
   storeThemePresetWriteError,
 } from "../lib/store-theme-preset";
 import {
+  classifyHiddenSettingWrite,
+  hideAdminSecretSettings,
+  isAdminHiddenSettingKey,
+} from "../lib/admin-hidden-settings";
+import {
   isMaskedGatewaySecret,
   maskGatewaySecret,
   PIX_GATEWAY_SETTING_KEYS,
@@ -321,7 +326,9 @@ router.get("/admin/settings", requireAdminAuth, async (req, res) => {
     for (const secretKey of [PIX_GATEWAY_SETTING_KEYS.publicKey, PIX_GATEWAY_SETTING_KEYS.secretKey]) {
       if (out[secretKey]) out[secretKey] = maskGatewaySecret(out[secretKey]!);
     }
+    hideAdminSecretSettings(out);
     stripHiddenBackupSettings(out);
+    res.set("Cache-Control", "no-store");
     res.json(out);
   } catch {
     res.status(500).json({});
@@ -344,6 +351,17 @@ router.put("/admin/settings/:key", requireAdminAuth, async (req, res) => {
       return;
     }
     const { value } = req.body as { value?: string };
+    if (isAdminHiddenSettingKey(key)) {
+      const write = classifyHiddenSettingWrite(value);
+      if (write === "keep") {
+        res.json({ ok: true, unchanged: true });
+        return;
+      }
+      if (write === "invalid") {
+        res.status(400).json({ error: "INVALID_INPUT", message: "Apague o campo e digite o valor novo inteiro." });
+        return;
+      }
+    }
     if (WHATSAPP_CHANNEL_SETTING_KEYS.includes(key as (typeof WHATSAPP_CHANNEL_SETTING_KEYS)[number])) {
       const trimmed = String(value || "").trim();
       if (!trimmed) {
