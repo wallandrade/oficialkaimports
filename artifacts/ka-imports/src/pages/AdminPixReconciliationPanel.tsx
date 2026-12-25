@@ -17,6 +17,8 @@ type ReconStatus = "conferido" | "divergente" | "pendente" | "duplicado" | "parc
 
 type LineView = {
   payerName: string | null;
+  /** CPF/CNPJ do pagador lido do Inter (pode vir mascarado). */
+  payerDocument: string | null;
   amountCents: number;
   postedDate: string;
   postedTime: string | null;
@@ -119,7 +121,8 @@ function sourceLabel(source: LineView["source"]): string {
 
 function lineText(line: LineView): string {
   const when = `${formatYmd(line.postedDate)}${line.postedTime ? ` ${line.postedTime}` : ""}`;
-  return `Pix ${money(line.amountCents)} de ${line.payerName || "sem nome"} · ${when} · ${sourceLabel(line.source)}`;
+  const doc = line.payerDocument ? ` (CPF ${line.payerDocument})` : "";
+  return `Pix ${money(line.amountCents)} de ${line.payerName || "sem nome"}${doc} · ${when} · ${sourceLabel(line.source)}`;
 }
 
 function statementReasonText(reason: string | null): string {
@@ -381,6 +384,7 @@ function UnidentifiedList({ rows, totalCents }: { rows: Unidentified[]; totalCen
           <li key={row.lineId} className="flex items-start justify-between gap-3 py-3">
             <div className="min-w-0">
               <p className="font-semibold text-foreground truncate">{row.payerName || "Sem nome no extrato"}</p>
+              {row.payerDocument && <p className="text-xs text-muted-foreground">CPF {row.payerDocument}</p>}
               <p className="text-sm text-muted-foreground">
                 {formatYmd(row.postedDate)}
                 {row.postedTime ? ` ${row.postedTime}` : ""} · {sourceLabel(row.source)}

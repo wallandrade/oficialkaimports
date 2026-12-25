@@ -20,8 +20,10 @@ import { DEFAULT_TENANT_ID } from "./tenant-context";
  * Lado com banco e rede da aba Conciliação PIX. SÓ LEITURA: só SELECT no
  * banco da loja e só leitura no Banco MCP (o que ele já tem; nunca pede
  * busca nova ao Inter). Não grava depósito, não marca pago. O CPF do
- * pagador (Banco MCP) e o do pedido viram só uma chave HMAC pra comparar
- * (ver documentTag): não são gravados, devolvidos nem logados.
+ * pagador (Banco MCP) é comparado com o do pedido por uma chave HMAC (ver
+ * documentTag) e vai pra tela; nenhum dos dois é gravado no banco nem
+ * logado, e o CPF do pedido não sai na resposta. O cache de 1 min fica só
+ * na memória do processo.
  *
  * A Ka não guarda as linhas do extrato (a leitura de 1 em 1 min só grava o
  * depósito quando acha o pedido), então a tela lê os Pix do Banco MCP na

@@ -30,10 +30,11 @@ import { pixAmountMatchesParity } from "./pix-chave";
  *   (só sugestão).
  * - pendente: nada disso.
  *
- * CPF: o CPF/CNPJ do pagador que vem do Banco MCP só serve pra comparar
- * com o do pedido (ajuda quando o nome no Pix é outro). Os dois viram uma
- * chave HMAC com segredo aleatório do processo; o número não é gravado,
- * não vai na resposta da API, não é logado e não aparece na tela.
+ * CPF: o CPF/CNPJ do pagador que vem do Banco MCP é comparado com o do
+ * pedido (ajuda quando o nome no Pix é outro) e aparece na tela da
+ * conciliação (só admin principal, resposta sem cache). A comparação usa
+ * uma chave HMAC com segredo aleatório do processo. O CPF não é gravado no
+ * banco nem logado; o CPF do pedido não vai na resposta.
  *
  * "Não identificado": Pix do extrato (dentro do período) que não virou
  * depósito, não serve de sugestão pra nenhum pedido da Ka e tem cara de Ka:
@@ -80,6 +81,8 @@ export type PixReconLine = {
   payerName: string | null;
   /** Chave do CPF/CNPJ do pagador (mesma documentTag). Só pra comparar; nunca sai na resposta. */
   payerDocTag: string | null;
+  /** CPF/CNPJ do pagador como o Banco MCP mostra (formatado), pra tela. Não é gravado nem logado. */
+  payerDocument: string | null;
 };
 
 /** Depósito ok/100% já gravado (tabela de depósitos e resumo do pedido). */
@@ -95,6 +98,8 @@ export type PixReconDeposit = {
 
 export type PixReconLineView = {
   payerName: string | null;
+  /** CPF/CNPJ do pagador (só Pix lido do Banco MCP; depósito gravado não tem). */
+  payerDocument: string | null;
   amountCents: number;
   postedDate: string;
   postedTime: string | null;
@@ -175,6 +180,7 @@ function isBancoMcpFitid(fitid: string | null | undefined): boolean {
 function lineView(line: PixReconLine): PixReconLineView {
   return {
     payerName: line.payerName,
+    payerDocument: line.payerDocument,
     amountCents: line.amountCents,
     postedDate: line.postedDate,
     postedTime: line.postedTime,
@@ -255,6 +261,24 @@ function rawPayerDocument(raw: unknown): unknown {
   return doc;
 }
 
+/**
+ * CPF/CNPJ pra tela: 11 ou 14 dígitos formatados; mascarado pelo banco
+ * ("***.456.789-**") fica como veio, só com dígitos, pontos, traço, barra
+ * e asterisco. Outra coisa: null.
+ */
+export function displayDocument(raw: unknown): string | null {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  const digits = text.replace(/\D/g, "");
+  if (!/[*xX]/.test(text)) {
+    if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+    if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+    return null;
+  }
+  const masked = text.replace(/[xX]/g, "*");
+  return /^[0-9.*\-/ ]{11,20}$/.test(masked) && digits.length >= 3 ? masked : null;
+}
+
 /** O pagador do Pix é o cliente do pedido: pelo nome ou pelo mesmo CPF/CNPJ. */
 export function payerIsClient(
   order: Pick<PixReconOrder, "clientName" | "clientDocTag">,
@@ -264,7 +288,7 @@ export function payerIsClient(
   return payerNameMatches(order.clientName, line.payerName);
 }
 
-/** "o nome" ou, quando só o documento bate, "o CPF" (só a palavra; o número nunca vai pra tela). */
+/** "o nome" ou, quando só o documento bate, "o CPF". */
 function matchedBy(order: Pick<PixReconOrder, "clientName" | "clientDocTag">, line: Pick<PixReconLine, "payerName" | "payerDocTag">): string {
   return !payerNameMatches(order.clientName, line.payerName) && sameDocument(order, line) ? "o CPF" : "o nome";
 }
@@ -306,6 +330,7 @@ export function linesFromBancoMcpTransactions(rawList: unknown[], pepper: Buffer
       amountCents: credit.amountCents,
       payerName: credit.payerName,
       payerDocTag: documentTag(rawPayerDocument(raw), pepper),
+      payerDocument: displayDocument(rawPayerDocument(raw)),
     });
   }
   return out;
@@ -533,6 +558,7 @@ function classifyOrder(
     const fitid = String(order.bankDepositFitid || "");
     const line: PixReconLineView = {
       payerName: order.bankDepositPayerName,
+      payerDocument: null,
       amountCents: order.bankDepositAmountCents ?? order.totalCents,
       postedDate: String(order.bankDepositPostedAt || ""),
       postedTime: null,

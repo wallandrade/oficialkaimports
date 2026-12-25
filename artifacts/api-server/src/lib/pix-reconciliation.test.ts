@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   buildPixReconciliation,
+  displayDocument,
   documentTag,
   linesFromBancoMcpTransactions,
   payerNameMatches,
@@ -38,6 +39,7 @@ function line(over: Partial<PixReconLine> & { id: string; amountCents: number })
     postedTime: "10:05",
     payerName: "MARIA SILVA",
     payerDocTag: null,
+    payerDocument: null,
     ...over,
     id: `bmcp:${over.id}`,
   };
@@ -372,19 +374,38 @@ test("CPF de outro cliente com pedido: o Pix não vira sugestão de terceiro", (
   assert.equal(byId.get("o2")!.status, "parcial");
 });
 
-test("o CPF (nem a chave) não sai no resultado", () => {
+test("tela: CPF do pagador aparece; chave de comparação não", () => {
   const docTag = tag("12345678909")!;
   const r = buildPixReconciliation(base({
     orders: [order({ id: "o1", totalCents: 74000, clientDocTag: docTag })],
     lines: [
-      line({ id: "a", amountCents: 74000, payerDocTag: docTag }),
-      line({ id: "b", amountCents: 12345, payerName: "FULANO", payerDocTag: tag("98765432100") }),
+      line({ id: "a", amountCents: 74000, payerDocTag: docTag, payerDocument: "123.456.789-09" }),
+      line({ id: "b", amountCents: 12345, payerName: "FULANO", payerDocTag: tag("98765432100"), payerDocument: "987.654.321-00" }),
     ],
   }));
+  assert.equal(r.items[0]!.line?.payerDocument, "123.456.789-09");
+  assert.equal(r.unidentified[0]!.payerDocument, "987.654.321-00");
   const json = JSON.stringify(r);
-  assert.doesNotMatch(json, /12345678909|98765432100/);
   assert.equal(json.includes(docTag), false);
-  assert.doesNotMatch(json, /DocKey|document/i);
+  assert.doesNotMatch(json, /DocTag/);
+});
+
+test("depósito gravado não traz CPF (só o Pix lido do Banco MCP)", () => {
+  const r = buildPixReconciliation(base({
+    orders: [order({ id: "o1", totalCents: 1001, bankDepositMatchStatus: "confirmed_100", bankDepositFitid: "bmcp:x", bankDepositAmountCents: 1001 })],
+  }));
+  assert.equal(r.items[0]!.line?.payerDocument, null);
+});
+
+test("displayDocument: formata CPF/CNPJ; mascarado fica como veio", () => {
+  assert.equal(displayDocument("12345678909"), "123.456.789-09");
+  assert.equal(displayDocument("12345678000190"), "12.345.678/0001-90");
+  assert.equal(displayDocument("***.456.789-**"), "***.456.789-**");
+  assert.equal(displayDocument("xxx.456.789-xx"), "***.456.789-**");
+  assert.equal(displayDocument("123"), null);
+  assert.equal(displayDocument("<b>123.456.789-09</b>"), "123.456.789-09");
+  assert.equal(displayDocument("<b>***.456.789-**</b>"), null);
+  assert.equal(displayDocument(null), null);
 });
 
 test("linesFromBancoMcpTransactions: CPF do pagador vira a mesma chave do pedido", () => {
@@ -399,4 +420,5 @@ test("linesFromBancoMcpTransactions: CPF do pagador vira a mesma chave do pedido
     paymentData: { payer: { name: "Maria Silva", documentNumber: { type: "CPF", value: "123.456.789-09" } } },
   }], PEPPER);
   assert.equal(lines[0]!.payerDocTag, tag("12345678909"));
+  assert.equal(lines[0]!.payerDocument, "123.456.789-09");
 });
