@@ -955,6 +955,7 @@ import { CheckoutCarrierPriorityCard } from "@/components/admin/CheckoutCarrierP
 import { ShippingQueueDeadlineCard } from "@/components/admin/ShippingQueueDeadlineCard";
 import AdminBankStatementPanel from "@/pages/AdminBankStatementPanel";
 import AdminBankDepositsPanel from "@/pages/AdminBankDepositsPanel";
+import AdminPixReconciliationPanel from "@/pages/AdminPixReconciliationPanel";
 import { buildCustomerImpersonationUrl } from "@/lib/customer-auth";
 
 
@@ -1439,7 +1440,7 @@ function OrderBumpsPanel({ bumps, products, form, setForm, creating, toggling, d
   );
 }
 
-type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos";
+type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos" | "conciliacaoPix";
 type LojasSubTab = "criar" | "pedidos" | "cadastradas";
 type FilialScopeSubTab = "pedidos" | "produtos" | "estoque";
 
@@ -8508,6 +8509,9 @@ export default function Admin() {
             ] : []),
             { key: "extrato" as TabType, label: "Extrato", icon: "Landmark" },
             { key: "depositos" as TabType, label: "Depósitos", icon: "CheckCircle" },
+            ...(isPrimary ? [
+              { key: "conciliacaoPix" as TabType, label: "Conciliação PIX", icon: "Wallet" },
+            ] : []),
             { key: "sellers", label: "Vendedores", icon: "Tag" },
             { key: "commissions", label: "Comissão", icon: "DollarSign", count: commissionPendingOrders.length || undefined },
             { key: "customers", label: "Clientes", icon: "UserPlus", count: customerUsers.length || undefined },
@@ -8767,6 +8771,12 @@ export default function Admin() {
 
         {tab === "extrato" ? (
           <AdminBankStatementPanel
+            authHeaders={authHeaders}
+            onUnauthorized={handleUnauthorized}
+            onGoToOrder={goToOrder}
+          />
+        ) : tab === "conciliacaoPix" && isPrimary ? (
+          <AdminPixReconciliationPanel
             authHeaders={authHeaders}
             onUnauthorized={handleUnauthorized}
             onGoToOrder={goToOrder}
