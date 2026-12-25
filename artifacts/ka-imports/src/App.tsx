@@ -150,6 +150,7 @@ const KYCSubmit           = lazy(() => import("@/pages/KYCSubmit"));
 const Support             = lazy(() => import("@/pages/Support"));
 const FreightLookup       = lazy(() => import("@/pages/FreightLookup"));
 const CorrigirEntrega     = lazy(() => import("@/pages/CorrigirEntrega"));
+const RecuperarSenha      = lazy(() => import("@/pages/RecuperarSenha"));
 const RaffleList          = lazy(() => import("@/pages/RaffleList"));
 const RaffleDetail        = lazy(() => import("@/pages/RaffleDetail"));
 const RafflePix           = lazy(() => import("@/pages/RafflePix"));
@@ -324,6 +325,7 @@ function Router() {
         <Route path="/admin/login"      component={AdminLogin} />
         <Route path="/admin"            component={Admin} />
         <Route path="/login"            component={CustomerLogin} />
+        <Route path="/recuperar-senha"  component={RecuperarSenha} />
         <Route path="/minha-conta/pedidos" component={CustomerOrders} />
         <Route path="/r/:code"          component={ReferralShortLink} />
         <Route path="/pagamento"        component={PaymentLink} />

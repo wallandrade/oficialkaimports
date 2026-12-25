@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import crypto from "crypto";
 import { db, customerUsersTable, customerWalletLedgerTable, ordersTable, affiliatesTable } from "@workspace/db";
 import { eq, sql, desc, inArray, and, asc, isNull, or } from "drizzle-orm";
@@ -18,8 +18,52 @@ import { parseOptionalCustomerDocument } from "../lib/customer-document";
 import { attachGuestOrdersForCustomer } from "../lib/customer-guest-orders";
 import { ensureGuestCustomerAccount, isUnsetCustomerPassword, parseGuestCustomerEmail, pickTenantCustomer } from "../lib/customer-guest-account";
 import { isDuplicateDatabaseError } from "../lib/safe-log";
+import { isMainStoreTenant } from "../lib/tenant-store-scope";
+import { createAdminLoginLimiter, type AdminLoginKeys } from "../lib/admin-login-limit";
+import { confirmPasswordReset, processPasswordResetRequest } from "../lib/customer-password-reset";
+import {
+  PASSWORD_RESET_INVALID_LINK_MESSAGE,
+  PASSWORD_RESET_NEUTRAL_MESSAGE,
+  isWellFormedResetToken,
+  normalizeResetEmail,
+  validateNewPassword,
+} from "../lib/customer-password-reset-core";
 
 const router: IRouter = Router();
+
+// "Esqueci a senha": cada pedido conta, com ou sem conta, pelo IP e pelo e-mail.
+const passwordResetRequestLimiter = createAdminLoginLimiter({
+  windowMs: 15 * 60 * 1000,
+  blockMs: 15 * 60 * 1000,
+  maxPerClientIp: 5,
+  maxPerEdgeIp: 100,
+  maxPerUser: 3,
+  maxEntries: 20_000,
+});
+// Tela da senha nova: conta cada tentativa pelo IP.
+const passwordResetConfirmLimiter = createAdminLoginLimiter({
+  windowMs: 15 * 60 * 1000,
+  blockMs: 15 * 60 * 1000,
+  maxPerClientIp: 10,
+  maxPerEdgeIp: 200,
+  maxPerUser: 10,
+  maxEntries: 20_000,
+});
+
+function passwordResetLimitKeys(req: Request, user: string): AdminLoginKeys {
+  const clientIp = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim() || req.ip || "unknown";
+  const edgeIp = req.ip || req.socket?.remoteAddress || "unknown";
+  return { clientIp, edgeIp, username: user };
+}
+
+function respondPasswordResetLimited(res: Response, retryAfterSec: number): void {
+  res.setHeader("Retry-After", String(retryAfterSec));
+  res.status(429).json({
+    error: "RATE_LIMITED",
+    message: "Muitos pedidos seguidos. Tente de novo em alguns minutos.",
+    retryAfterSec,
+  });
+}
 
 function buildOrdersTenantWhere(tenantId: string) {
   if (tenantId === DEFAULT_TENANT_ID) {
@@ -247,6 +291,103 @@ router.post("/auth/login", async (req, res) => {
   } catch (err) {
     console.error("[CustomerAuth] login error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao autenticar." });
+  }
+});
+
+// --------------------------------------------------------------------------
+// POST /api/auth/password-reset/request — "esqueci a senha"
+// Resposta sempre igual, exista a conta ou não. O e-mail sai depois da resposta.
+// --------------------------------------------------------------------------
+router.post("/auth/password-reset/request", async (req, res) => {
+  const tenantId = await requirePublicTenantId(req, res);
+  if (!tenantId) return;
+  // O e-mail sai pela chave e pelo remetente da loja principal. Na filial a tela
+  // diz que não existe, em vez de prometer um link que nunca vai chegar.
+  // Isso só conta como a loja está configurada, não quem tem conta.
+  if (!isMainStoreTenant(tenantId)) {
+    res.status(404).json({
+      error: "PASSWORD_RESET_UNAVAILABLE",
+      message: "Esta loja ainda não tem recuperação de senha por e-mail. Fale com a loja para trocar sua senha.",
+    });
+    return;
+  }
+  const email = normalizeResetEmail((req.body as { email?: unknown } | undefined)?.email);
+  if (!email) {
+    res.status(400).json({ error: "INVALID_INPUT", message: "Informe um e-mail válido." });
+    return;
+  }
+
+  const now = Date.now();
+  const keys = passwordResetLimitKeys(req, `${tenantId}:${email}`);
+  const limit = passwordResetRequestLimiter.check(keys, now);
+  if (limit.blocked) {
+    respondPasswordResetLimited(res, limit.retryAfterSec);
+    return;
+  }
+  passwordResetRequestLimiter.registerFailure(keys, now);
+
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE });
+
+  processPasswordResetRequest({ tenantId, email, now }).catch((err) => {
+    console.error("[PasswordReset] Falha ao processar pedido:", err instanceof Error ? err.message : err);
+  });
+});
+
+// --------------------------------------------------------------------------
+// POST /api/auth/password-reset/confirm — senha nova pelo link do e-mail
+// --------------------------------------------------------------------------
+router.post("/auth/password-reset/confirm", async (req, res) => {
+  const tenantId = await requirePublicTenantId(req, res);
+  if (!tenantId) return;
+  const body = (req.body || {}) as { token?: unknown; password?: unknown };
+
+  const now = Date.now();
+  // Sem chave por conta aqui: o token não diz de quem é antes de ir ao banco.
+  // A contagem "por usuário" fica igual à do IP para não travar a loja toda.
+  const ipKeys = passwordResetLimitKeys(req, "");
+  const keys = { ...ipKeys, username: `confirm:${tenantId}:${ipKeys.clientIp}` };
+  const limit = passwordResetConfirmLimiter.check(keys, now);
+  if (limit.blocked) {
+    respondPasswordResetLimited(res, limit.retryAfterSec);
+    return;
+  }
+
+  if (!isWellFormedResetToken(body.token)) {
+    passwordResetConfirmLimiter.registerFailure(keys, now);
+    res.status(400).json({ error: "INVALID_RESET_LINK", message: PASSWORD_RESET_INVALID_LINK_MESSAGE });
+    return;
+  }
+  const password = validateNewPassword(body.password);
+  if (!password.ok) {
+    res.status(400).json({ error: "INVALID_INPUT", message: password.message });
+    return;
+  }
+
+  try {
+    const result = await confirmPasswordReset({ tenantId, token: body.token, password: password.password, now });
+    if (!result.ok) {
+      passwordResetConfirmLimiter.registerFailure(keys, now);
+      res.status(400).json({ error: "INVALID_RESET_LINK", message: PASSWORD_RESET_INVALID_LINK_MESSAGE });
+      return;
+    }
+
+    const session = createCustomerSession({
+      tenantId: result.user.tenantId,
+      userId: result.user.id,
+      email: result.user.email,
+      name: result.user.name,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      token: session.token,
+      expiresIn: session.expiresInSeconds,
+      user: { id: result.user.id, name: result.user.name, email: result.user.email },
+    });
+  } catch (err) {
+    console.error("[PasswordReset] confirm error:", err instanceof Error ? err.message : err);
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível trocar a senha agora. Tente de novo." });
   }
 });
 

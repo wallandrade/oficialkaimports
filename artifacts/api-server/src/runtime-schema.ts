@@ -568,6 +568,21 @@ async function ensureCustomerUsersTable(databaseName: string): Promise<void> {
   `);
 }
 
+async function ensureCustomerPasswordResetsTable(databaseName: string): Promise<void> {
+  if (await tableExists("customer_password_resets", databaseName)) return;
+  await pool.query(`
+    CREATE TABLE customer_password_resets (
+      token_hash VARCHAR(64) NOT NULL PRIMARY KEY,
+      tenant_id VARCHAR(255) NULL,
+      user_id VARCHAR(255) NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      expires_at TIMESTAMP NOT NULL,
+      used_at TIMESTAMP NULL,
+      KEY customer_password_resets_user_idx (user_id)
+    )
+  `);
+}
+
 async function ensureCustomerUsersDocumentColumn(databaseName: string): Promise<void> {
   if (!(await tableExists("customer_users", databaseName))) return;
   if (await columnExists("customer_users", "document", databaseName)) return;
@@ -2049,6 +2064,7 @@ export async function ensureRuntimeSchema(): Promise<void> {
     await ensureOrderBumpsColumns(databaseName);
     await ensureCustomerUsersTable(databaseName);
     await ensureCustomerUsersDocumentColumn(databaseName);
+    await ensureCustomerPasswordResetsTable(databaseName);
     await ensureAffiliatesTables(databaseName);
     await ensureSellerCommissionPaymentsTable(databaseName);
     await ensureRaffleTables(databaseName);

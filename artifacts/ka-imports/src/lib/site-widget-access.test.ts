@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSitePasswordExemptPath, shouldMountStorefrontWidgets } from "./site-widget-access";
+import { isPasswordResetPath, isSitePasswordExemptPath, shouldMountStorefrontWidgets } from "./site-widget-access";
 
 test("rotas isentas continuam fora da senha do site", () => {
   for (const location of [
@@ -86,4 +86,21 @@ test("o sorteio da oferta única não começa enquanto a senha bloqueia", () => 
   assert.equal(spentIfMounted(null), false);
   assert.equal(spentIfMounted(true), false);
   assert.equal(spentIfMounted(false), true);
+});
+
+test("página do link de senha aparece sem liberar o site nem os widgets", () => {
+  assert.equal(isPasswordResetPath("/recuperar-senha"), true);
+  assert.equal(isPasswordResetPath("/recuperar-senha?x=1"), true);
+  assert.equal(isPasswordResetPath("/recuperar-senhas"), false);
+  assert.equal(isSitePasswordExemptPath("/recuperar-senha"), false);
+  assert.equal(shouldMountStorefrontWidgets({
+    location: "/recuperar-senha",
+    sessionUnlocked: false,
+    siteProtected: true,
+  }), false);
+  assert.equal(shouldMountStorefrontWidgets({
+    location: "/recuperar-senha",
+    sessionUnlocked: false,
+    siteProtected: null,
+  }), false);
 });

@@ -17,6 +17,17 @@ export function isDeliveryCorrectionPath(location: string): boolean {
   return path === "/corrigir-entrega" || path.startsWith("/corrigir-entrega/");
 }
 
+/**
+ * Link do e-mail de "esqueci a senha". O SitePasswordGate mostra esta página
+ * mesmo com o site bloqueado, para o token do link não se perder, mas ela não
+ * libera o site: não entra na lista de isentas abaixo, então quem sai dela
+ * ainda vê a senha do site e os widgets (prova social, relâmpago) não montam.
+ */
+export function isPasswordResetPath(location: string): boolean {
+  const path = location.split("?")[0]?.split("#")[0] || "";
+  return path === "/recuperar-senha" || path.startsWith("/recuperar-senha/");
+}
+
 /** Rotas que o SitePasswordGate já deixava passar sem esperar a senha do site. */
 export function isSitePasswordExemptPath(location: string): boolean {
   return location.startsWith("/admin")
