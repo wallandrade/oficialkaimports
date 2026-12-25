@@ -18,8 +18,10 @@ export function isDeliveryCorrectionPath(location: string): boolean {
 }
 
 /**
- * Link do e-mail de "esqueci a senha": a página não pode esperar a senha do site,
- * senão o token do link se perde enquanto o cadeado aparece.
+ * Link do e-mail de "esqueci a senha". O SitePasswordGate mostra esta página
+ * mesmo com o site bloqueado, para o token do link não se perder, mas ela não
+ * libera o site: não entra na lista de isentas abaixo, então quem sai dela
+ * ainda vê a senha do site e os widgets (prova social, relâmpago) não montam.
  */
 export function isPasswordResetPath(location: string): boolean {
   const path = location.split("?")[0]?.split("#")[0] || "";
@@ -31,8 +33,7 @@ export function isSitePasswordExemptPath(location: string): boolean {
   return location.startsWith("/admin")
     || location.startsWith("/kyc")
     || isPaymentPath(location)
-    || isDeliveryCorrectionPath(location)
-    || isPasswordResetPath(location);
+    || isDeliveryCorrectionPath(location);
 }
 
 export function shouldMountStorefrontWidgets(input: {

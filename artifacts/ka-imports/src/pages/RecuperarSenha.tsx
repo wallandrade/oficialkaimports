@@ -10,30 +10,20 @@ import { isMainStoreFromSettings } from "@/lib/store-theme-preset";
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const MIN_PASSWORD = 8;
 
-const TOKEN_STORAGE_KEY = "passwordResetToken";
-
 /**
  * O link do e-mail traz o token no fragmento (#token=...).
- * Ele vai para o sessionStorage desta aba e sai da barra do navegador.
- * Se a página desmontar e voltar (por exemplo, depois da senha do site),
- * o token continua lá até a senha nova ser salva ou o link ser recusado.
+ * Lemos uma vez, guardamos só na memória da página e tiramos da barra.
+ * A senha do site não desmonta esta página (veja SitePasswordGate),
+ * então o token não se perde enquanto o cadeado aparece em volta.
  */
 function takeResetTokenFromLocation(): string {
   if (typeof window === "undefined") return "";
   const hash = String(window.location.hash || "").replace(/^#/, "");
-  const fromHash = new URLSearchParams(hash).get("token")?.trim() || "";
-  if (fromHash) {
-    try { sessionStorage.setItem(TOKEN_STORAGE_KEY, fromHash); } catch { /* sem storage: fica só na memória */ }
-  }
+  const token = new URLSearchParams(hash).get("token")?.trim() || "";
   if (hash) {
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }
-  if (fromHash) return fromHash;
-  try { return sessionStorage.getItem(TOKEN_STORAGE_KEY)?.trim() || ""; } catch { return ""; }
-}
-
-function forgetResetToken(): void {
-  try { sessionStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* nada a limpar */ }
+  return token;
 }
 
 type ApiAnswer = { ok?: boolean; token?: string; message?: string; error?: string };
@@ -118,14 +108,12 @@ export default function RecuperarSenha() {
     try {
       const { status, data } = await postJson("/api/auth/password-reset/confirm", { token, password });
       if (status === 200 && data?.ok && data.token) {
-        forgetResetToken();
         saveCustomerToken(data.token);
         toast.success("Senha nova salva. Você já está na sua conta.");
         setLocation("/minha-conta/pedidos");
         return;
       }
       if (data?.error === "INVALID_RESET_LINK") {
-        forgetResetToken();
         setLinkError(data.message || "Este link não vale mais. Peça um novo.");
         return;
       }

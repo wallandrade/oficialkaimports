@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from "wouter";
 import { Lock, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isSitePasswordExemptPath, shouldMountStorefrontWidgets } from "@/lib/site-widget-access";
+import { isPasswordResetPath, isSitePasswordExemptPath, shouldMountStorefrontWidgets } from "@/lib/site-widget-access";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const SESSION_KEY = "ka_site_unlocked";
@@ -319,7 +319,8 @@ export function SitePasswordGate({ children }: { children: ReactNode }) {
   });
 
   let body: ReactNode;
-  if (unlocked || isExemptPath || protected_ === null || !protected_) {
+  // A página do link de senha aparece mesmo com o site bloqueado, sem liberá-lo.
+  if (unlocked || isExemptPath || isPasswordResetPath(location) || protected_ === null || !protected_) {
     body = children;
   } else {
     body = (
