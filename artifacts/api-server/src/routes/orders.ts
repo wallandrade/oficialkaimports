@@ -1,5 +1,5 @@
 import { totalWithPixUniqueCents } from "../lib/pix-chave";
-import { deliveryBalanceAfterEdit, isDeliveryBalanceOrder, orderDueOnDelivery } from "../lib/motoboy-pix-split";
+import { deliveryBalanceAfterEdit, isDeliveryBalanceOrder, MOTOBOY_PIX_DELIVERY_ONLY_KEY, orderDueOnDelivery, parseMotoboyPixDeliveryOnly } from "../lib/motoboy-pix-split";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { db, pool, ordersTable, customChargesTable, sellersTable, productsTable, siteSettingsTable, tenantSettingsTable, reshipmentsTable, couponsTable, motoboyDeliveryReservationsTable, orderLogisticsAllocationsTable, customerUsersTable, orderShipmentsTable } from "@workspace/db";
@@ -443,15 +443,17 @@ async function getFreeShippingMinSubtotal(
   shippingType?: unknown,
   neighborhoodId?: unknown,
 ): Promise<number | null> {
-  const [standardRaw, motoboyRaw] = await Promise.all([
+  const [standardRaw, motoboyRaw, motoboyPixDeliveryOnlyRaw] = await Promise.all([
     getSettingValue("checkout_free_shipping_min_subtotal", tenantId),
     getSettingValue("checkout_free_shipping_min_motoboy", tenantId),
+    getSettingValue(MOTOBOY_PIX_DELIVERY_ONLY_KEY, tenantId),
   ]);
   return pickFreeShippingMinSubtotal({
     shippingType,
     neighborhoodId,
     standardMin: parseFreeShippingMinSubtotalSetting(standardRaw ?? ""),
     motoboyMin: parseFreeShippingMinSubtotalSetting(motoboyRaw ?? ""),
+    motoboyNeverFree: parseMotoboyPixDeliveryOnly(motoboyPixDeliveryOnlyRaw ?? ""),
   });
 }
 

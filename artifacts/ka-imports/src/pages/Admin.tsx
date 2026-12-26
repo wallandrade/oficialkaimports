@@ -24272,7 +24272,7 @@ function FretePanel({
       </div>
       <div className="bg-white rounded-2xl shadow-sm border border-border p-6 space-y-4">
         <h3 className="font-semibold text-base">Frete grátis Motoboy</h3>
-        <p className="text-sm text-muted-foreground">Limiar só para Motoboy. Em branco = desativado. Não usa o mínimo dos Correios.</p>
+        <p className="text-sm text-muted-foreground">Limiar só para Motoboy. Em branco = desativado. Não usa o mínimo dos Correios. Com "Motoboy: Pix só da entrega" ligado, não vale.</p>
         <div className="flex gap-2">
           <input
             type="number"
@@ -24313,7 +24313,8 @@ function FretePanel({
             <p className="text-sm text-muted-foreground">
               Ligado: quando o cliente escolhe Motoboy, o QR Pix cobra só a taxa do motoboy e o restante do pedido fica para
               pagar quando o motoboy chegar. O pedido mostra "+ R$ … na entrega" e o Motoboy aparece com "Cobrar na entrega".
-              Motoboy grátis ou desligado: o Pix cobra o pedido inteiro, como antes. Cartão e WhatsApp não mudam.
+              Ligado, o motoboy nunca sai grátis: o "Frete grátis Motoboy" acima deixa de valer. Desligado: o Pix cobra o
+              pedido inteiro, como antes. Cartão e WhatsApp não mudam.
             </p>
           </div>
           <input

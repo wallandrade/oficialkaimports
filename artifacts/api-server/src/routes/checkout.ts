@@ -193,15 +193,17 @@ async function getFreeShippingMinSubtotal(
   shippingType?: unknown,
   neighborhoodId?: unknown,
 ): Promise<number | null> {
-  const [standardRaw, motoboyRaw] = await Promise.all([
+  const [standardRaw, motoboyRaw, motoboyPixDeliveryOnlyRaw] = await Promise.all([
     getSettingValue("checkout_free_shipping_min_subtotal", tenantId),
     getSettingValue("checkout_free_shipping_min_motoboy", tenantId),
+    getSettingValue(MOTOBOY_PIX_DELIVERY_ONLY_KEY, tenantId),
   ]);
   return pickFreeShippingMinSubtotal({
     shippingType,
     neighborhoodId,
     standardMin: parseFreeShippingMinSubtotalSetting(standardRaw ?? ""),
     motoboyMin: parseFreeShippingMinSubtotalSetting(motoboyRaw ?? ""),
+    motoboyNeverFree: parseMotoboyPixDeliveryOnly(motoboyPixDeliveryOnlyRaw ?? ""),
   });
 }
 

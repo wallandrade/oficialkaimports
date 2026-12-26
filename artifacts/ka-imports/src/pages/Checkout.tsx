@@ -552,8 +552,10 @@ export default function Checkout() {
           });
           setCheckoutMode(data["checkout_mode"] === "fast" ? "fast" : "standard");
           setFreeShippingMinSubtotal(parseCurrency(data["checkout_free_shipping_min_subtotal"]));
-          setFreeShippingMinMotoboy(parseCurrency(data["checkout_free_shipping_min_motoboy"]));
-          setMotoboyPixDeliveryOnly(parseMotoboyPixDeliveryOnly(data[MOTOBOY_PIX_DELIVERY_ONLY_KEY]));
+          // Motoboy com Pix só da entrega: o motoboy nunca sai grátis (igual à API).
+          const pixDeliveryOnly = parseMotoboyPixDeliveryOnly(data[MOTOBOY_PIX_DELIVERY_ONLY_KEY]);
+          setFreeShippingMinMotoboy(pixDeliveryOnly ? null : parseCurrency(data["checkout_free_shipping_min_motoboy"]));
+          setMotoboyPixDeliveryOnly(pixDeliveryOnly);
           setMotoboyEligibleProductIds(parseMotoboyEligibleProductIds(data["motoboy_eligible_product_ids"]));
           setInsuranceSettings(parseInsuranceSettingsFromMap(data));
         }
