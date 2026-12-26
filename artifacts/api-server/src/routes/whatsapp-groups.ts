@@ -15,6 +15,7 @@ import {
   GROUP_SETTING_KEYS,
   MAX_CAPTION,
   MAX_LINK,
+  normalizeScheduleMode,
   parseCustomSchedule,
   parseGroupChats,
   parseProductIds,
@@ -123,7 +124,7 @@ async function snapshot() {
 }
 
 function presentPost(row: typeof whatsappGroupCustomPostsTable.$inferSelect) {
-  const mode: ScheduleMode = row.scheduleMode === "times" || row.scheduleMode === "interval" ? row.scheduleMode : "once";
+  const mode: ScheduleMode = normalizeScheduleMode(row.scheduleMode);
   return {
     id: row.id,
     imageUrl: row.imageUrl,
@@ -138,7 +139,7 @@ function presentPost(row: typeof whatsappGroupCustomPostsTable.$inferSelect) {
 }
 
 function previousSchedule(row: typeof whatsappGroupCustomPostsTable.$inferSelect): ScheduleInput {
-  const mode: ScheduleMode = row.scheduleMode === "times" || row.scheduleMode === "interval" ? row.scheduleMode : "once";
+  const mode: ScheduleMode = normalizeScheduleMode(row.scheduleMode);
   return {
     scheduledAt: row.scheduledAt,
     scheduleMode: mode,

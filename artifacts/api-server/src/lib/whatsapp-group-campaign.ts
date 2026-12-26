@@ -21,7 +21,13 @@ const LOCAL_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export type GroupChat = { name: string; phone: string };
-export type ScheduleMode = "once" | "times" | "interval";
+export type ScheduleMode = "once" | "times" | "interval" | "daily";
+
+/** Modo gravado no banco. Valor desconhecido vira "once", como antes. */
+export function normalizeScheduleMode(value: unknown): ScheduleMode {
+  if (value === "times" || value === "interval" || value === "daily") return value;
+  return "once";
+}
 
 export type ScheduleInput = {
   scheduledAt: string;
@@ -205,11 +211,37 @@ function campaignEnd(start: Date, durationDays: number): Date {
   return spLocalToUtc(endDay.year, endDay.month, endDay.day, 23, 59);
 }
 
-export function customSlots(input: ScheduleInput): Date[] {
+function dayLocal(day: { year: number; month: number; day: number }, time: string): string {
+  return `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}T${time}`;
+}
+
+/**
+ * Todo dia: um horário de São Paulo, a partir da data de início, sem data de fim.
+ * Só devolve ontem e hoje (os únicos que a janela dos grupos ainda pode pegar).
+ */
+function dailySlots(input: ScheduleInput, now: Date): Date[] {
+  const time = input.scheduleTimes[0];
+  if (!time || !TIME_RE.test(time)) return [];
+  const startDay = input.scheduledAt.slice(0, 10);
+  if (!parseSpLocal(`${startDay}T00:00`)) return [];
+  const today = saoPauloClock(now);
+  const slots: Date[] = [];
+  for (const offset of [-1, 0]) {
+    const day = addDays(today.year, today.month, today.day, offset);
+    const local = dayLocal(day, time);
+    if (local.slice(0, 10) < startDay) continue;
+    const slot = parseSpLocal(local);
+    if (slot) slots.push(slot);
+  }
+  return slots;
+}
+
+export function customSlots(input: ScheduleInput, now: Date = new Date()): Date[] {
   if (input.scheduleMode === "once") {
     const slot = parseSpLocal(input.scheduledAt);
     return slot ? [slot] : [];
   }
+  if (input.scheduleMode === "daily") return dailySlots(input, now);
   const duration = input.durationDays ?? 0;
   if (duration < 1 || duration > 30) return [];
   if (input.scheduleMode === "times") {
@@ -241,12 +273,15 @@ export function customSlots(input: ScheduleInput): Date[] {
 }
 
 export function scheduleSignature(input: ScheduleInput): string {
-  const clock = input.scheduleMode === "times" ? input.scheduledAt.slice(0, 10) : input.scheduledAt;
+  const clock = input.scheduleMode === "times" || input.scheduleMode === "daily" ? input.scheduledAt.slice(0, 10) : input.scheduledAt;
   const times = [...input.scheduleTimes].sort().join(",");
   return [input.scheduleMode, clock, times, input.intervalHours ?? "", input.durationDays ?? ""].join("|");
 }
 
 export function scheduleIsOpen(input: ScheduleInput, now: Date): boolean {
+  if (input.scheduleMode === "daily") {
+    return input.scheduleTimes.length === 1 && Boolean(parseSpLocal(`${input.scheduledAt.slice(0, 10)}T00:00`));
+  }
   const nowKey = formatSpLocal(now);
   return customSlots(input).some((slot) => formatSpLocal(slot) >= nowKey);
 }
@@ -281,8 +316,8 @@ export function parseCustomSchedule(
   previous: ScheduleInput | null,
 ): ParseOk<ScheduleInput> | ParseFail {
   const mode = input.scheduleMode;
-  if (mode !== "once" && mode !== "times" && mode !== "interval") {
-    return { ok: false, message: "Escolha uma vez, vários horários ou um intervalo." };
+  if (mode !== "once" && mode !== "times" && mode !== "interval" && mode !== "daily") {
+    return { ok: false, message: "Escolha uma vez, vários horários, um intervalo ou todo dia." };
   }
   let scheduledAt = String(input.scheduledAt ?? "").trim();
   let scheduleTimes: string[] = [];
@@ -300,6 +335,13 @@ export function parseCustomSchedule(
     if (duration == null) return { ok: false, message: "A duração fica entre 1 e 30 dias." };
     scheduleTimes = times;
     durationDays = duration;
+  } else if (mode === "daily") {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(scheduledAt)) scheduledAt = `${scheduledAt}T00:00`;
+    if (!parseSpLocal(scheduledAt)) return { ok: false, message: "Informe a data de início." };
+    scheduledAt = `${scheduledAt.slice(0, 10)}T00:00`;
+    const times = parseTimes(input.scheduleTimes);
+    if (!times || times.length !== 1) return { ok: false, message: "Informe um horário HH:MM." };
+    scheduleTimes = times;
   } else if (mode === "interval") {
     if (!parseSpLocal(scheduledAt)) return { ok: false, message: "Informe data e hora." };
     const hours = integerInRange(input.intervalHours, 1, 12);

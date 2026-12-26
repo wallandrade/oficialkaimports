@@ -134,3 +134,58 @@ test("lista vazia não herda grupo de outra loja e a Z-API exige as três variá
     { instanceId: "inst", token: "tok", clientToken: "cli" },
   );
 });
+
+function daily(startDay: string, time: string): ScheduleInput {
+  return { scheduledAt: `${startDay}T00:00`, scheduleMode: "daily", scheduleTimes: [time], intervalHours: null, durationDays: null };
+}
+
+test("todo dia aceita data de início e um horário, sem duração", () => {
+  const now = spLocalToUtc(2026, 12, 26, 19, 0);
+  const created = parseCustomSchedule({ scheduledAt: "2026-12-27", scheduleMode: "daily", scheduleTimes: ["10:00"], durationDays: 99 }, now, null);
+  assert.equal(created.ok, true);
+  if (created.ok) {
+    assert.equal(created.value.scheduledAt, "2026-12-27T00:00");
+    assert.deepEqual(created.value.scheduleTimes, ["10:00"]);
+    assert.equal(created.value.durationDays, null);
+    assert.equal(created.value.intervalHours, null);
+  }
+  const twoTimes = parseCustomSchedule({ scheduledAt: "2026-12-27", scheduleMode: "daily", scheduleTimes: ["10:00", "12:00"] }, now, null);
+  assert.equal(twoTimes.ok, false);
+  const noTime = parseCustomSchedule({ scheduledAt: "2026-12-27", scheduleMode: "daily", scheduleTimes: [] }, now, null);
+  assert.equal(noTime.ok, false);
+  const pastStart = parseCustomSchedule({ scheduledAt: "2026-01-01", scheduleMode: "daily", scheduleTimes: ["10:00"] }, now, null);
+  assert.equal(pastStart.ok, true);
+});
+
+test("todo dia repete o mesmo horário sem data de fim", () => {
+  const schedule = daily("2026-12-27", "10:00");
+  const farAway = spLocalToUtc(2027, 6, 15, 10, 1);
+  const slots = customSlots(schedule, farAway).map(formatSpLocal);
+  assert.ok(slots.includes("2027-06-15T10:00"));
+  assert.ok(slots.includes("2027-06-14T10:00"));
+  const slot = spLocalToUtc(2027, 6, 15, 10, 0);
+  assert.equal(groupWindowContains(new Date(slot.getTime() + 30_000), slot, 0), true);
+  assert.equal(scheduleIsOpen(schedule, farAway), true);
+});
+
+test("todo dia não sai antes da data de início", () => {
+  const schedule = daily("2026-12-27", "10:00");
+  assert.deepEqual(customSlots(schedule, spLocalToUtc(2026, 12, 26, 10, 0)), []);
+  assert.deepEqual(customSlots(schedule, spLocalToUtc(2026, 12, 27, 10, 0)).map(formatSpLocal), ["2026-12-27T10:00"]);
+});
+
+test("todo dia perto da meia-noite ainda pega o grupo 6 no dia seguinte", () => {
+  const schedule = daily("2026-12-27", "23:55");
+  const now = spLocalToUtc(2026, 12, 29, 0, 11);
+  const slots = customSlots(schedule, now);
+  const yesterday = slots.find((slot) => formatSpLocal(slot) === "2026-12-28T23:55");
+  assert.ok(yesterday);
+  if (yesterday) assert.equal(groupWindowContains(now, yesterday, 5), true);
+});
+
+test("todo dia grava um envio por grupo por dia", () => {
+  const today = customSendKey("abc", "daily", "120363000000000000-group", "2026-12-27T10:00");
+  const tomorrow = customSendKey("abc", "daily", "120363000000000000-group", "2026-12-28T10:00");
+  assert.notEqual(today, tomorrow);
+  assert.match(today, /^c:abc:daily:2026-12-27T10:00:/);
+});

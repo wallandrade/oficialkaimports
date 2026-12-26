@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 
 type GroupChat = { name: string; phone: string };
 type ProductRow = { id: string; name: string; image: string | null; hasHttpsImage: boolean; isSoldOut: boolean };
-type ScheduleMode = "once" | "times" | "interval";
+type ScheduleMode = "once" | "times" | "interval" | "daily";
 type CustomPost = {
   id: string;
   imageUrl: string;
@@ -42,7 +42,14 @@ function padChats(chats: GroupChat[]): GroupChat[] {
   return next;
 }
 
+function usesDate(mode: ScheduleMode): boolean {
+  return mode === "times" || mode === "daily";
+}
+
 function scheduleLabel(post: CustomPost): string {
+  if (post.scheduleMode === "daily") {
+    return `todo dia ${post.scheduleTimes[0] || ""} · desde ${post.scheduledAt.slice(0, 10)} · sem data de fim`;
+  }
   if (post.scheduleMode === "times") {
     return `${post.scheduledAt.slice(0, 10)} · ${post.scheduleTimes.join(", ")} · ${post.durationDays || 1} dia(s)`;
   }
@@ -177,8 +184,8 @@ export function WhatsAppGroupCampaignCard() {
     setCaption(post.caption);
     setLinkUrl(post.linkUrl || "");
     setScheduleMode(post.scheduleMode);
-    setScheduledAt(post.scheduleMode === "times" ? "" : post.scheduledAt);
-    setTimesDate(post.scheduleMode === "times" ? post.scheduledAt.slice(0, 10) : "");
+    setScheduledAt(usesDate(post.scheduleMode) ? "" : post.scheduledAt);
+    setTimesDate(usesDate(post.scheduleMode) ? post.scheduledAt.slice(0, 10) : "");
     setTimes(post.scheduleTimes.length ? post.scheduleTimes : ["09:00"]);
     setIntervalHours(String(post.intervalHours || 2));
     setDurationDays(String(post.durationDays || 1));
@@ -218,8 +225,8 @@ export function WhatsAppGroupCampaignCard() {
         caption,
         linkUrl,
         scheduleMode,
-        scheduledAt: scheduleMode === "times" ? timesDate : scheduledAt,
-        scheduleTimes: times,
+        scheduledAt: usesDate(scheduleMode) ? timesDate : scheduledAt,
+        scheduleTimes: scheduleMode === "daily" ? times.slice(0, 1) : times,
         intervalHours: Number(intervalHours),
         durationDays: Number(durationDays),
       };
@@ -335,7 +342,7 @@ export function WhatsAppGroupCampaignCard() {
         <div>
           <h2 className="text-lg font-bold">Imagem e link avulso</h2>
           <p className="text-sm text-muted-foreground">
-            Uma vez, vários horários no dia, ou de X em X horas. A foto sobe em JPEG, com no máximo 1280 px de largura.
+            Uma vez, vários horários no dia, de X em X horas, ou todo dia no mesmo horário, sem data de fim. O todo dia só para quando você apaga o aviso. A foto sobe em JPEG, com no máximo 1280 px de largura.
           </p>
         </div>
         {imageUrl ? <img src={imageUrl} alt="" className="h-24 w-24 rounded-xl object-cover" /> : null}
@@ -367,11 +374,12 @@ export function WhatsAppGroupCampaignCard() {
             <option value="once">Uma vez</option>
             <option value="times">Vários horários</option>
             <option value="interval">De X em X horas</option>
+            <option value="daily">Todo dia</option>
           </select>
         </label>
-        {scheduleMode === "times" ? (
+        {usesDate(scheduleMode) ? (
           <label className="block text-sm">
-            Data
+            {scheduleMode === "daily" ? "Começar em" : "Data"}
             <input type="date" value={timesDate} onChange={(event) => setTimesDate(event.target.value)} className={fieldClass} />
           </label>
         ) : (
@@ -380,9 +388,9 @@ export function WhatsAppGroupCampaignCard() {
             <input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} className={fieldClass} />
           </label>
         )}
-        {scheduleMode === "times" ? (
+        {usesDate(scheduleMode) ? (
           <div className="space-y-2">
-            {times.map((time, index) => (
+            {(scheduleMode === "daily" ? times.slice(0, 1) : times).map((time, index) => (
               <div key={index} className="flex items-center gap-2">
                 <input
                   type="time"
@@ -390,12 +398,12 @@ export function WhatsAppGroupCampaignCard() {
                   onChange={(event) => setTimes((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))}
                   className="h-10 rounded-xl border-2 border-border px-3"
                 />
-                {times.length > 1 ? (
+                {scheduleMode === "times" && times.length > 1 ? (
                   <Button type="button" variant="outline" onClick={() => setTimes((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Tirar</Button>
                 ) : null}
               </div>
             ))}
-            {times.length < 12 ? (
+            {scheduleMode === "times" && times.length < 12 ? (
               <Button type="button" variant="outline" onClick={() => setTimes((current) => [...current, "09:00"])}>Adicionar horário</Button>
             ) : null}
           </div>
@@ -406,7 +414,7 @@ export function WhatsAppGroupCampaignCard() {
             <input type="number" min={1} max={12} value={intervalHours} onChange={(event) => setIntervalHours(event.target.value)} className="mt-1 block h-10 w-24 rounded-xl border-2 border-border px-3" />
           </label>
         ) : null}
-        {scheduleMode !== "once" ? (
+        {scheduleMode === "times" || scheduleMode === "interval" ? (
           <label className="block text-sm">
             Por quantos dias
             <input type="number" min={1} max={30} value={durationDays} onChange={(event) => setDurationDays(event.target.value)} className="mt-1 block h-10 w-24 rounded-xl border-2 border-border px-3" />
