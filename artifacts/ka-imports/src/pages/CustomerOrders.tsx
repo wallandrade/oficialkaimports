@@ -1125,7 +1125,9 @@ export default function CustomerOrders() {
                                     </div>
                                   )}
                                   <div className="flex justify-between text-sm font-semibold pt-2 border-t border-border/30">
-                                    <span>{Number(order.amountDueOnDelivery) >= 0.01 ? "Pago no Pix (entrega):" : "Total:"}</span>
+                                    <span>{Number(order.amountDueOnDelivery) >= 0.01
+                                      ? (order.status === "paid" || order.status === "completed" ? "Pago no Pix (entrega):" : "Pix da entrega:")
+                                      : "Total:"}</span>
                                     <span className="text-primary">{formatCurrency(Number(order.total))}</span>
                                   </div>
                                   {Number(order.amountDueOnDelivery) >= 0.01 && (
