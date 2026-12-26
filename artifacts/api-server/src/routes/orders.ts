@@ -1,4 +1,5 @@
 import { totalWithPixUniqueCents } from "../lib/pix-chave";
+import { deliveryBalanceAfterEdit, isDeliveryBalanceOrder, orderDueOnDelivery } from "../lib/motoboy-pix-split";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { db, pool, ordersTable, customChargesTable, sellersTable, productsTable, siteSettingsTable, tenantSettingsTable, reshipmentsTable, couponsTable, motoboyDeliveryReservationsTable, orderLogisticsAllocationsTable, customerUsersTable, orderShipmentsTable } from "@workspace/db";
@@ -2817,6 +2818,9 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
       } catch { proofCount = 0; }
     }
     const hasProof = Boolean(current[0].proofUrl) || proofCount > 0;
+    // Motoboy com Pix só da entrega: o Pix já cobrado (total) e o status não
+    // mudam; a edição mexe só no saldo que o cliente paga na chegada.
+    const deliveryBalanceOrder = isDeliveryBalanceOrder(current[0]);
     const dueBeforeCredit = settleOrderEdit({
       commercialTotal,
       existingStoreCredit,
@@ -2829,12 +2833,19 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
     });
     let storeCreditApplied = 0;
     const customerUserId = String(current[0].userId || "").trim();
-    if (useStoreCredit === true && customerUserId && dueBeforeCredit.amountDueBeforeCredit > 0) {
+    const deliveryBalanceBeforeCredit = deliveryBalanceOrder
+      ? deliveryBalanceAfterEdit({
+          fullPayable: commercialTotal - existingStoreCredit - existingAffiliateCredit,
+          pixPortion: currentTotal,
+        })
+      : 0;
+    const creditTarget = deliveryBalanceOrder ? deliveryBalanceBeforeCredit : dueBeforeCredit.amountDueBeforeCredit;
+    if (useStoreCredit === true && customerUserId && creditTarget > 0) {
       storeCreditApplied = await applyStoreCreditToOrder({
         tenantId: adminScope.tenantId,
         userId: customerUserId,
         orderId: id,
-        requestedAmount: dueBeforeCredit.amountDueBeforeCredit,
+        requestedAmount: creditTarget,
       });
     }
     const settled = settleOrderEdit({
@@ -2847,9 +2858,13 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
       hasProof,
       storeCreditToApply: storeCreditApplied,
     });
-    const total = settled.payableTotal;
-    const newStatus = settled.nextStatus;
-    const storeCreditUsed = roundMoney(existingStoreCredit + settled.storeCreditApplied);
+    const total = deliveryBalanceOrder ? roundMoney(currentTotal) : settled.payableTotal;
+    const newStatus = deliveryBalanceOrder ? currentStatus : settled.nextStatus;
+    const appliedStoreCredit = deliveryBalanceOrder ? storeCreditApplied : settled.storeCreditApplied;
+    const storeCreditUsed = roundMoney(existingStoreCredit + appliedStoreCredit);
+    const nextDeliveryBalance = deliveryBalanceOrder
+      ? roundMoney(Math.max(0, deliveryBalanceBeforeCredit - storeCreditApplied))
+      : null;
 
     const nextAddressCep = address?.cep !== undefined ? String(address.cep || "").trim() || null : undefined;
     const nextAddressStreet = address?.street !== undefined ? String(address.street || "").trim() || null : undefined;
@@ -2873,7 +2888,8 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
       updatedAt: new Date(),
     };
     if (storeCreditUsed > 0) updates.storeCreditUsed = String(storeCreditUsed);
-    if (settled.storeCreditApplied > 0 && total <= 0.01 && paidAmount == null) {
+    if (nextDeliveryBalance != null) updates.amountDueOnDelivery = String(nextDeliveryBalance);
+    if (!deliveryBalanceOrder && settled.storeCreditApplied > 0 && total <= 0.01 && paidAmount == null) {
       updates.paymentMethod = "store_credit";
     }
 
@@ -2916,7 +2932,8 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
           total,
           status: newStatus,
         }),
-        ...(settled.storeCreditApplied > 0 ? { storeCreditApplied: settled.storeCreditApplied } : {}),
+        ...(appliedStoreCredit > 0 ? { storeCreditApplied: appliedStoreCredit } : {}),
+        ...(nextDeliveryBalance != null ? { amountDueOnDelivery: nextDeliveryBalance } : {}),
       },
     });
 
@@ -2931,7 +2948,7 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
 
     await syncSellerWeeklyCommission(id);
     broadcastNotification({ type: "order_updated", data: { id, tenantId: adminScope.tenantId } });
-    res.json({ ok: true, order: mapOrder(updated[0]), storeCreditApplied: settled.storeCreditApplied });
+    res.json({ ok: true, order: mapOrder(updated[0]), storeCreditApplied: appliedStoreCredit });
   } catch (err) {
     console.error("Edit order error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao editar pedido." });
@@ -3063,9 +3080,23 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       honorToggles: false,
     });
     const passTotal = totalWithPixUniqueCents(passInsurance.total, current.pixUniqueCents);
-    const passDiff = Math.round((passTotal - (paidRef || currentTotal)) * 100) / 100;
-    const needsDifferenceCharge = isPaid && passDiff > 0.01;
-    const walletCredit = isPaid && passDiff < -0.01 ? Math.round(Math.abs(passDiff) * 100) / 100 : 0;
+    // Motoboy com Pix só da entrega: o Pix já cobrado fica; a diferença da
+    // troca vai para o saldo que o cliente paga na chegada.
+    const deliveryBalanceOrder = isDeliveryBalanceOrder(current);
+    const currentDeliveryBalance = orderDueOnDelivery(current);
+    const passDeliveryBalance = deliveryBalanceOrder
+      ? deliveryBalanceAfterEdit({
+          fullPayable: passTotal
+            - Math.max(0, Number(current.storeCreditUsed || 0))
+            - Math.max(0, Number(current.affiliateCreditUsed || 0)),
+          pixPortion: currentTotal,
+        })
+      : null;
+    const passDiff = passDeliveryBalance != null
+      ? Math.round((passDeliveryBalance - currentDeliveryBalance) * 100) / 100
+      : Math.round((passTotal - (paidRef || currentTotal)) * 100) / 100;
+    const needsDifferenceCharge = passDeliveryBalance == null && isPaid && passDiff > 0.01;
+    const walletCredit = passDeliveryBalance == null && isPaid && passDiff < -0.01 ? Math.round(Math.abs(passDiff) * 100) / 100 : 0;
 
     const fromPreview = {
       id: keep.from.id,
@@ -3109,7 +3140,8 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
         },
         newSubtotal: passSubtotal,
         newInsurance: passInsurance.insuranceAmount,
-        newTotal: passTotal,
+        newTotal: passDeliveryBalance != null ? currentTotal : passTotal,
+        ...(passDeliveryBalance != null ? { newAmountDueOnDelivery: passDeliveryBalance } : {}),
         difference: passDiff,
         needsDifferenceCharge,
         walletCredit,
@@ -3161,11 +3193,15 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       updates.insuranceCashbackAmount = String(passInsurance.cashbackAmount);
       updates.includeInsurance = passInsurance.includeInsurance;
       updates.insurancePlan = passInsurance.plan === "none" ? null : passInsurance.plan;
-      updates.total = String(passTotal);
-      if (paidAmount != null) {
-        newStatus = passTotal > paidAmount + 0.01 ? "awaiting_payment" : (isPaid ? "paid" : current.status);
-      } else if (isPaid && passTotal > currentTotal + 0.01) {
-        newStatus = "awaiting_payment";
+      if (passDeliveryBalance != null) {
+        updates.amountDueOnDelivery = String(passDeliveryBalance);
+      } else {
+        updates.total = String(passTotal);
+        if (paidAmount != null) {
+          newStatus = passTotal > paidAmount + 0.01 ? "awaiting_payment" : (isPaid ? "paid" : current.status);
+        } else if (isPaid && passTotal > currentTotal + 0.01) {
+          newStatus = "awaiting_payment";
+        }
       }
       updates.status = newStatus;
     }
@@ -3200,7 +3236,8 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
         mode: chosenMode,
         packageId: pkgPick.packageId,
         fromTotal: currentTotal,
-        toTotal: chosenMode === "pass_difference" ? passTotal : currentTotal,
+        toTotal: chosenMode === "pass_difference" && passDeliveryBalance == null ? passTotal : currentTotal,
+        ...(chosenMode === "pass_difference" && passDeliveryBalance != null ? { amountDueOnDelivery: passDeliveryBalance } : {}),
         walletCredit: credited,
       },
     });
@@ -3586,6 +3623,8 @@ function mapOrder(o: typeof ordersTable.$inferSelect, options?: { light?: boolea
     parentOrderId:       (o as { parentOrderId?: string | null }).parentOrderId ?? null,
     reshipmentCoveredAmount: o.reshipmentCoveredAmount != null ? Number(o.reshipmentCoveredAmount) : null,
     storeCreditUsed:     (o as { storeCreditUsed?: unknown }).storeCreditUsed != null ? Number((o as { storeCreditUsed?: unknown }).storeCreditUsed) : null,
+    // Motoboy com Pix só da entrega: o total é o Pix; isto o cliente paga na chegada.
+    amountDueOnDelivery: o.amountDueOnDelivery != null ? Number(o.amountDueOnDelivery) : null,
     subtotal:            Number(o.subtotal),
     shippingCost:        Number(o.shippingCost),
     insuranceAmount:     Number(o.insuranceAmount),

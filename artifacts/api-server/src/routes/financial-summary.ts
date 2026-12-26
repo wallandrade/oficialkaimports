@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { orderSaleValue } from "../lib/motoboy-pix-split";
 import { db, filialPurchaseRequestsTable, marketingExpensesTable, ordersTable, productsTable, sellersTable, siteSettingsTable, tenantSettingsTable } from "@workspace/db";
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getAdminScope, requireAdminAuth } from "./admin-auth";
@@ -268,7 +269,7 @@ router.get("/admin/financial-summary", requireAdminAuth, async (req, res) => {
 
     let totalCommission = 0;
     for (const order of saleOrders) {
-      const amount = parseFloat(order.total || "0");
+      const amount = orderSaleValue(order); // Motoboy: comissão sobre o pedido inteiro
       let rate = 0;
 
       // Prioriza snapshot histórico (não altera pedidos que já têm taxa travada)
@@ -340,7 +341,8 @@ router.get("/admin/financial-summary", requireAdminAuth, async (req, res) => {
       isReshipmentChildOrder(order.observation, order.parentOrderId)
       && reshipmentDashboardAmount(order) > 0.009
     )).length;
-    const totalPaid = saleOrders.reduce((sum, o) => sum + parseFloat(o.total || "0"), 0) + reshipmentPaidIncrement;
+    // Motoboy com Pix só da entrega: o saldo pago na chegada também é venda.
+    const totalPaid = saleOrders.reduce((sum, o) => sum + orderSaleValue(o), 0) + reshipmentPaidIncrement;
     const realNetRevenue = totalPaid - totalCost - totalCommission - totalGatewayFees - totalWithdrawFees - totalMarketingExpenses;
 
     let affiliateRepasseNetProfit = 0;

@@ -96,3 +96,9 @@ test("mensagem do Pix pago: vendedor do pedido depois do total", () => {
   assert.equal(orderSellerLine(" *bia* "), "*Vendedor:* bia\n");
   assert.equal(orderSellerLine(null), "");
 });
+
+test("Pix pago do motoboy com Pix só da entrega: saldo da chegada abaixo do Total Pago", () => {
+  const msg = pixPaidMessage({ ...order, amountDueOnDelivery: 200.9 }, "3756", brl, proofMessageTail("chat"));
+  assert.match(msg, /\*Total Pago:\* R\$ [\d,.]+\n\*A pagar na entrega \(motoboy\):\* R\$ 200,90\n/);
+  assert.doesNotMatch(pixPaidMessage(order, "3756", brl), /A pagar na entrega/);
+});

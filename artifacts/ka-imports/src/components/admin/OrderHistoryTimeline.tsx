@@ -57,6 +57,7 @@ const ACTION_LABELS: Record<string, string> = {
   split_shipment: "Dividiu o envio",
   split_cleared: "Desfez a divisão",
   motoboy: "Marcou Motoboy",
+  motoboy_pix_split: "Motoboy: Pix só da entrega, resto na chegada",
 };
 
 const POOL_LABELS: Record<string, string> = {
