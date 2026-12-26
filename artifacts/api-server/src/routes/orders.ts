@@ -1,4 +1,5 @@
 import { totalWithPixUniqueCents } from "../lib/pix-chave";
+import { updatedRowCount } from "../lib/pix-settlement";
 import { deliveryBalanceAfterEdit, isDeliveryBalanceOrder, MOTOBOY_PIX_DELIVERY_ONLY_KEY, orderDueOnDelivery, parseMotoboyPixDeliveryOnly } from "../lib/motoboy-pix-split";
 import { enqueueFilialOrderPurchaseRequest } from "../lib/filial-purchase-queue";
 import { Router, type IRouter, type Request, type Response } from "express";
@@ -110,6 +111,13 @@ import {
 } from "../lib/related-cpf-shipments";
 
 const router: IRouter = Router();
+
+/** Motoboy com Pix só da entrega: o pedido mudou entre a leitura e o crédito da sobra. */
+class SplitExcessConflict extends Error {
+  constructor() {
+    super("ORDER_CHANGED");
+  }
+}
 
 let priorityColumnCache: { checkedAt: number; available: boolean } = { checkedAt: 0, available: false };
 let searchingProductColumnCache: { checkedAt: number; available: boolean } = { checkedAt: 0, available: false };
@@ -2921,9 +2929,12 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
     let splitWalletCredit = 0;
     if (splitExcessAmount > 0 && customerUserId) {
       await db.transaction(async (tx) => {
-        await tx.update(ordersTable)
+        // Só grava se o total ainda é o que foi lido: duas edições ao mesmo
+        // tempo não creditam a sobra duas vezes (a segunda volta com 409).
+        const changed = await tx.update(ordersTable)
           .set(updates)
-          .where(buildAdminOrderWhere(id, adminScope));
+          .where(and(buildAdminOrderWhere(id, adminScope), eq(ordersTable.total, String(current[0].total))));
+        if (updatedRowCount(changed) !== 1) throw new SplitExcessConflict();
         splitWalletCredit = await creditWalletInTx(tx, {
           tenantId: adminScope.tenantId,
           userId: customerUserId,
@@ -2987,6 +2998,10 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
       ...(splitOverpaid && !customerUserId ? { guestNoWallet: true } : {}),
     });
   } catch (err) {
+    if (err instanceof SplitExcessConflict) {
+      res.status(409).json({ error: "ORDER_CHANGED", message: "O pedido mudou enquanto você editava. Abra de novo e tente outra vez." });
+      return;
+    }
     console.error("Edit order error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao editar pedido." });
   }
@@ -3270,7 +3285,10 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
             updatedAt: new Date(),
           }).where(eq(orderShipmentsTable.id, packageUpdate.id));
         }
-        await tx.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
+        const changed = await tx.update(ordersTable)
+          .set(updates)
+          .where(and(buildAdminOrderWhere(id, adminScope), eq(ordersTable.total, String(current.total))));
+        if (updatedRowCount(changed) !== 1) throw new SplitExcessConflict();
         credited = await creditWalletInTx(tx, {
           tenantId: adminScope.tenantId,
           userId: swapUserId,
@@ -3344,6 +3362,10 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       difference: chosenMode === "pass_difference" ? passDiff : 0,
     });
   } catch (err) {
+    if (err instanceof SplitExcessConflict) {
+      res.status(409).json({ error: "ORDER_CHANGED", message: "O pedido mudou enquanto você editava. Abra de novo e tente outra vez." });
+      return;
+    }
     console.error("Replace product error:", err);
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Erro ao trocar produto do pedido." });
   }
