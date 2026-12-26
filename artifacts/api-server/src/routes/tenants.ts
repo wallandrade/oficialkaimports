@@ -1,4 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
+import { orderSaleValue } from "../lib/motoboy-pix-split";
 import { db, adminUserTenantsTable, adminUsersTable, motoboyNeighborhoodsTable, ordersTable, tenantSettingsTable, tenantsTable } from "@workspace/db";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import dns from "node:dns/promises";
@@ -723,6 +724,7 @@ router.get("/admin/tenants/profit-summary", requirePrimaryAdmin, async (req, res
       .select({
         tenantId: ordersTable.tenantId,
         total: ordersTable.total,
+        amountDueOnDelivery: ordersTable.amountDueOnDelivery,
         products: ordersTable.products,
       })
       .from(ordersTable)
@@ -760,7 +762,7 @@ router.get("/admin/tenants/profit-summary", requirePrimaryAdmin, async (req, res
       const bucket = byTenant.get(tenantId);
       if (!bucket) continue;
 
-      const totalPaid = Number(order.total || 0);
+      const totalPaid = orderSaleValue(order); // Motoboy: soma o saldo pago na chegada
       const childRepasseCost = sumOrderCost(order.products);
       const divisor = 1 + bucket.marginPercent / 100;
       const loja1EstimatedCost = divisor > 0 ? childRepasseCost / divisor : childRepasseCost;

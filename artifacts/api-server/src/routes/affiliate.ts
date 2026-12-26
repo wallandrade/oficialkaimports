@@ -1,4 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
+import { orderSaleValue } from "../lib/motoboy-pix-split";
 import {
   affiliateCommissionsTable,
   affiliateCreditAdjustmentsTable,
@@ -202,6 +203,7 @@ async function listAffiliateBuyers(tenantId: string, affiliateUserId: string): P
       createdAt: ordersTable.createdAt,
       status: ordersTable.status,
       total: ordersTable.total,
+      amountDueOnDelivery: ordersTable.amountDueOnDelivery,
       clientName: ordersTable.clientName,
       clientEmail: ordersTable.clientEmail,
       clientPhone: ordersTable.clientPhone,
@@ -259,7 +261,7 @@ async function listAffiliateBuyers(tenantId: string, affiliateUserId: string): P
       orderNumber: order.orderNumber ?? null,
       createdAt: order.createdAt ? new Date(order.createdAt).toISOString() : null,
       status: String(order.status || ""),
-      total: roundMoney(order.total),
+      total: roundMoney(orderSaleValue(order)),
       commissionAmount: excludedSellerCode ? 0 : (commissionByOrder.get(order.id) || 0),
       excludedSellerCode,
     });
