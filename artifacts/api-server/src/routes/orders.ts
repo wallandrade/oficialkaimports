@@ -2913,24 +2913,27 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
     if (nextClientEmail !== undefined) updates.clientEmail = nextClientEmail;
     if (nextClientDocument !== undefined) updates.clientDocument = nextClientDocument;
 
-    await db.update(ordersTable)
-      .set(updates)
-      .where(buildAdminOrderWhere(id, adminScope));
-
     // Motoboy com Pix só da entrega: pedido pago que ficou mais barato que o
     // Pix já pago. A sobra volta para a carteira do cliente, como na troca de
-    // produto com diferença repassada.
-    let splitWalletCredit = 0;
-    if (splitOverpaid && customerUserId) {
-      splitWalletCredit = await creditWallet({
+    // produto com diferença repassada. O crédito vem ANTES de baixar o total
+    // e tem chave fixa: se algo falhar, repetir a edição credita uma vez só.
+    const splitExcessAmount = splitOverpaid ? roundMoney(roundMoney(currentTotal) - total) : 0;
+    if (splitExcessAmount > 0 && customerUserId) {
+      await creditWallet({
         tenantId: adminScope.tenantId,
         userId: customerUserId,
-        amount: roundMoney(roundMoney(currentTotal) - total),
+        amount: splitExcessAmount,
         type: "product_refund",
         orderId: id,
         note: "Edição do pedido: sobra do Pix da entrega (motoboy)",
+        idempotencyKey: `motoboy-split-excess:${id}:${Math.round(currentTotal * 100)}:${Math.round(total * 100)}`,
       });
     }
+    const splitWalletCredit = customerUserId ? splitExcessAmount : 0;
+
+    await db.update(ordersTable)
+      .set(updates)
+      .where(buildAdminOrderWhere(id, adminScope));
 
     await addOrderEvent({
       orderId: id,
@@ -3134,7 +3137,9 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       : 0;
     const passSplitTotal = splitExcess > 0 && passSplitFull != null ? Math.max(0, passSplitFull) : currentTotal;
     const passDiff = passDeliveryBalance != null
-      ? Math.round((passDeliveryBalance - currentDeliveryBalance - splitExcess) * 100) / 100
+      ? (splitExcess > 0
+        ? -splitExcess
+        : Math.round((passDeliveryBalance - currentDeliveryBalance) * 100) / 100)
       : Math.round((passTotal - (paidRef || currentTotal)) * 100) / 100;
     const needsDifferenceCharge = passDeliveryBalance == null && isPaid && passDiff > 0.01;
     const walletCredit = passDeliveryBalance != null
@@ -3250,11 +3255,27 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       updates.status = newStatus;
     }
 
+    // Pedido dividido: a sobra do Pix vai para a carteira ANTES de baixar o
+    // total, com chave fixa, para uma repetição creditar uma vez só.
+    let credited = 0;
+    const splitSwapCredit = chosenMode === "pass_difference" && passDeliveryBalance != null && splitExcess > 0;
+    if (splitSwapCredit && current.userId) {
+      await creditWallet({
+        tenantId: adminScope.tenantId,
+        userId: current.userId,
+        amount: splitExcess,
+        type: "product_refund",
+        orderId: current.id,
+        note: `Troca de produto: ${keep.from.name} → ${keep.to.name}`,
+        idempotencyKey: `motoboy-split-excess:${current.id}:${Math.round(currentTotal * 100)}:${Math.round(passSplitTotal * 100)}`,
+      });
+      credited = splitExcess;
+    }
+
     await db.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
     await syncSellerWeeklyCommission(id);
 
-    let credited = 0;
-    if (chosenMode === "pass_difference" && walletCredit > 0 && current.userId) {
+    if (!splitSwapCredit && chosenMode === "pass_difference" && walletCredit > 0 && current.userId) {
       credited = await creditWallet({
         tenantId: adminScope.tenantId,
         userId: current.userId,
