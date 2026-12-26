@@ -80,7 +80,7 @@ import {
   resolveCheckoutInsurance,
   roundMoney,
 } from "../lib/checkout-insurance";
-import { applyStoreCreditToOrder, creditWallet } from "../lib/customer-wallet";
+import { applyStoreCreditToOrder, creditWallet, creditWalletInTx } from "../lib/customer-wallet";
 import { attachGuestOrdersForCustomer } from "../lib/customer-guest-orders";
 import {
   actionFromStatusChange,
@@ -2915,25 +2915,29 @@ router.patch("/admin/orders/:id/edit", requireAdminAuth, async (req, res) => {
 
     // Motoboy com Pix só da entrega: pedido pago que ficou mais barato que o
     // Pix já pago. A sobra volta para a carteira do cliente, como na troca de
-    // produto com diferença repassada. O crédito vem ANTES de baixar o total
-    // e tem chave fixa: se algo falhar, repetir a edição credita uma vez só.
+    // produto com diferença repassada. Crédito e pedido numa transação só:
+    // ou os dois entram, ou nenhum (repetir a edição nunca credita duas vezes).
     const splitExcessAmount = splitOverpaid ? roundMoney(roundMoney(currentTotal) - total) : 0;
+    let splitWalletCredit = 0;
     if (splitExcessAmount > 0 && customerUserId) {
-      await creditWallet({
-        tenantId: adminScope.tenantId,
-        userId: customerUserId,
-        amount: splitExcessAmount,
-        type: "product_refund",
-        orderId: id,
-        note: "Edição do pedido: sobra do Pix da entrega (motoboy)",
-        idempotencyKey: `motoboy-split-excess:${id}:${Math.round(currentTotal * 100)}:${Math.round(total * 100)}`,
+      await db.transaction(async (tx) => {
+        await tx.update(ordersTable)
+          .set(updates)
+          .where(buildAdminOrderWhere(id, adminScope));
+        splitWalletCredit = await creditWalletInTx(tx, {
+          tenantId: adminScope.tenantId,
+          userId: customerUserId,
+          amount: splitExcessAmount,
+          type: "product_refund",
+          orderId: id,
+          note: "Edição do pedido: sobra do Pix da entrega (motoboy)",
+        });
       });
+    } else {
+      await db.update(ordersTable)
+        .set(updates)
+        .where(buildAdminOrderWhere(id, adminScope));
     }
-    const splitWalletCredit = customerUserId ? splitExcessAmount : 0;
-
-    await db.update(ordersTable)
-      .set(updates)
-      .where(buildAdminOrderWhere(id, adminScope));
 
     await addOrderEvent({
       orderId: id,
@@ -3204,6 +3208,7 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
 
     const chosenMode: ProductSwapMode = mode === "pass_difference" ? "pass_difference" : "keep_price";
     const chosen = chosenMode === "pass_difference" ? pass : keep;
+    let packageUpdate: { id: string; items: unknown } | null = null;
     if (pkgPick.packageId) {
       const pkg = packages.find((row) => row.id === pkgPick.packageId);
       if (!pkg) {
@@ -3220,10 +3225,7 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
         res.status(400).json({ error: swappedItems.code, message: swappedItems.message });
         return;
       }
-      await db.update(orderShipmentsTable).set({
-        items: swappedItems.items,
-        updatedAt: new Date(),
-      }).where(eq(orderShipmentsTable.id, pkg.id));
+      packageUpdate = { id: pkg.id, items: swappedItems.items };
     }
 
     const updates: Partial<typeof ordersTable.$inferInsert> = {
@@ -3255,24 +3257,38 @@ router.post("/admin/orders/:id/replace-product", requireAdminAuth, async (req, r
       updates.status = newStatus;
     }
 
-    // Pedido dividido: a sobra do Pix vai para a carteira ANTES de baixar o
-    // total, com chave fixa, para uma repetição creditar uma vez só.
+    // Pedido dividido que ficou mais barato que o Pix já pago: pacote,
+    // pedido e crédito da sobra numa transação só (ou entra tudo, ou nada).
     let credited = 0;
     const splitSwapCredit = chosenMode === "pass_difference" && passDeliveryBalance != null && splitExcess > 0;
-    if (splitSwapCredit && current.userId) {
-      await creditWallet({
-        tenantId: adminScope.tenantId,
-        userId: current.userId,
-        amount: splitExcess,
-        type: "product_refund",
-        orderId: current.id,
-        note: `Troca de produto: ${keep.from.name} → ${keep.to.name}`,
-        idempotencyKey: `motoboy-split-excess:${current.id}:${Math.round(currentTotal * 100)}:${Math.round(passSplitTotal * 100)}`,
+    const swapUserId = String(current.userId || "").trim();
+    if (splitSwapCredit && swapUserId) {
+      await db.transaction(async (tx) => {
+        if (packageUpdate) {
+          await tx.update(orderShipmentsTable).set({
+            items: packageUpdate.items as typeof orderShipmentsTable.$inferInsert["items"],
+            updatedAt: new Date(),
+          }).where(eq(orderShipmentsTable.id, packageUpdate.id));
+        }
+        await tx.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
+        credited = await creditWalletInTx(tx, {
+          tenantId: adminScope.tenantId,
+          userId: swapUserId,
+          amount: splitExcess,
+          type: "product_refund",
+          orderId: current.id,
+          note: `Troca de produto: ${keep.from.name} → ${keep.to.name}`,
+        });
       });
-      credited = splitExcess;
+    } else {
+      if (packageUpdate) {
+        await db.update(orderShipmentsTable).set({
+          items: packageUpdate.items as typeof orderShipmentsTable.$inferInsert["items"],
+          updatedAt: new Date(),
+        }).where(eq(orderShipmentsTable.id, packageUpdate.id));
+      }
+      await db.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
     }
-
-    await db.update(ordersTable).set(updates).where(buildAdminOrderWhere(id, adminScope));
     await syncSellerWeeklyCommission(id);
 
     if (!splitSwapCredit && chosenMode === "pass_difference" && walletCredit > 0 && current.userId) {
