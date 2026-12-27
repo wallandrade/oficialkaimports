@@ -644,32 +644,57 @@ export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?:
   return { sent: true, reason: "enviado", phone: customer.phone };
 }
 
-export async function recordRecoveryAnswer(phone: string, answerId: string, tenantIdRaw: string = DEFAULT_TENANT_ID): Promise<boolean> {
-  const answer = recoveryAnswerId(answerId);
+export type RecoveryReplyRow = { tenantId: string | null; sentAt: Date | null };
+
+/**
+ * Loja do envio que a resposta atende. Primeiro a loja do webhook que recebeu.
+ * Sem envio dela, o webhook da Ka ainda aceita o envio de filial mais recente:
+ * antes da separação por loja, filial no envio direto mandava pelo WhatsApp da Ka.
+ */
+export function pickRecoveryReplyTenant(rows: readonly RecoveryReplyRow[], webhookTenantId: string): string | null {
+  const webhookTenant = recoveryTenantId(webhookTenantId);
+  const sorted = [...rows].sort((a, b) => (b.sentAt?.getTime() || 0) - (a.sentAt?.getTime() || 0));
+  const own = sorted.find((row) => recoveryTenantId(row.tenantId) === webhookTenant);
+  if (own) return webhookTenant;
+  if (webhookTenant !== DEFAULT_TENANT_ID) return null;
+  return sorted[0] ? recoveryTenantId(sorted[0].tenantId) : null;
+}
+
+async function replySend(phone: string, webhookTenantId: string): Promise<{ tenantId: string; sentAt: Date | null; keys: string[] } | null> {
   const keys = recoveryPhoneKeys(phone);
-  if (!answer || keys.length === 0) return false;
-  const tenantId = recoveryTenantId(tenantIdRaw);
+  if (keys.length === 0) return null;
+  const rows = await db
+    .select({ tenantId: whatsappRecoverySendsTable.tenantId, sentAt: whatsappRecoverySendsTable.sentAt })
+    .from(whatsappRecoverySendsTable)
+    .where(inArray(whatsappRecoverySendsTable.phone, keys));
+  const tenantId = pickRecoveryReplyTenant(rows, webhookTenantId);
+  if (!tenantId) return null;
+  let sentAt: Date | null = null;
+  for (const row of rows) {
+    if (recoveryTenantId(row.tenantId) !== tenantId || !row.sentAt) continue;
+    if (!sentAt || row.sentAt.getTime() > sentAt.getTime()) sentAt = row.sentAt;
+  }
+  return { tenantId, sentAt, keys };
+}
+
+export async function recordRecoveryAnswer(phone: string, answerId: string, webhookTenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
+  const answer = recoveryAnswerId(answerId);
+  if (!answer) return false;
+  const send = await replySend(phone, webhookTenantId);
+  if (!send) return false;
   const [result] = await pool.query(
     `UPDATE whatsapp_recovery_sends
      SET answer = ?
      WHERE tenant_id = ?
-       AND phone IN (${keys.map(() => "?").join(",")})
+       AND phone IN (${send.keys.map(() => "?").join(",")})
        AND (answer IS NULL OR answer = '')`,
-    [answer, tenantId, ...keys],
+    [answer, send.tenantId, ...send.keys],
   ) as unknown as [ResultSetHeader, unknown];
   return result.affectedRows > 0;
 }
 
-export async function phoneHasRecentRecovery(phone: string, tenantIdRaw: string = DEFAULT_TENANT_ID, now = new Date()): Promise<boolean> {
-  const keys = recoveryPhoneKeys(phone);
-  if (keys.length === 0) return false;
-  const rows = await db
-    .select({ sentAt: whatsappRecoverySendsTable.sentAt })
-    .from(whatsappRecoverySendsTable)
-    .where(and(sendsOfTenant(tenantIdRaw), inArray(whatsappRecoverySendsTable.phone, keys)))
-    .orderBy(desc(whatsappRecoverySendsTable.sentAt))
-    .limit(1);
-  const sentAt = rows[0]?.sentAt;
-  if (!sentAt) return false;
-  return now.getTime() - new Date(sentAt).getTime() <= RECOVERY_REPLY_WINDOW_MS;
+export async function phoneHasRecentRecovery(phone: string, webhookTenantId: string = DEFAULT_TENANT_ID, now = new Date()): Promise<boolean> {
+  const send = await replySend(phone, webhookTenantId);
+  if (!send?.sentAt) return false;
+  return now.getTime() - new Date(send.sentAt).getTime() <= RECOVERY_REPLY_WINDOW_MS;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addRecoverySpend, canonicalRecoveryPhone, paidTimesForRecoveryPhone, pickRecoveryCandidate, recoveryAmountAfterMessage, recoveryAnswerId, recoveryBelongsToTenant, recoveryCanSend, recoveryDirectUnavailable, recoveryMessage, recoveryOptionList, recoveryOrderAmount, recoveryQuietHours, recoveryRecoveredPercent, recoveryReplyMessage, recoverySaleAfterMessage, salesForRecoveryPhone, recoverySurveyStats, recoveryTenantId, RECOVERY_PRICE_ASK, RECOVERY_THANKS } from "./whatsapp-recovery";
+import { addRecoverySpend, canonicalRecoveryPhone, paidTimesForRecoveryPhone, pickRecoveryCandidate, recoveryAmountAfterMessage, pickRecoveryReplyTenant, recoveryAnswerId, recoveryBelongsToTenant, recoveryCanSend, recoveryDirectUnavailable, recoveryMessage, recoveryOptionList, recoveryOrderAmount, recoveryQuietHours, recoveryRecoveredPercent, recoveryReplyMessage, recoverySaleAfterMessage, salesForRecoveryPhone, recoverySurveyStats, recoveryTenantId, RECOVERY_PRICE_ASK, RECOVERY_THANKS } from "./whatsapp-recovery";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -133,4 +133,25 @@ test("filial manda só com a automação dela, nunca com o WhatsApp da Ka", () =
   assert.equal(recoveryCanSend({ channel: "direto", tenantId: "tenant_filial_a", webhookUrl: "https://n8n.filial/x", zapiReady: true }), false);
   assert.equal(recoveryCanSend({ channel: "n8n", tenantId: "tenant_filial_a", webhookUrl: "https://n8n.filial/x", zapiReady: true }), true);
   assert.equal(recoveryCanSend({ channel: "n8n", tenantId: "tenant_filial_a", webhookUrl: "", zapiReady: true }), false);
+});
+
+test("resposta da pesquisa vai para a loja certa", () => {
+  const old = new Date("2026-12-20T12:00:00.000Z");
+  const newer = new Date("2026-12-26T12:00:00.000Z");
+  // Webhook da filial: só envios da própria filial.
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_a", sentAt: old }], "tenant_filial_a"), "tenant_filial_a");
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_loja1", sentAt: old }], "tenant_filial_a"), null);
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_b", sentAt: old }], "tenant_filial_a"), null);
+  // Webhook da Ka: envio da Ka primeiro, mesmo mais antigo.
+  assert.equal(pickRecoveryReplyTenant([
+    { tenantId: "tenant_filial_a", sentAt: newer },
+    { tenantId: "tenant_loja1", sentAt: old },
+  ], "tenant_loja1"), "tenant_loja1");
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: null, sentAt: old }], ""), "tenant_loja1");
+  // Sem envio da Ka: aceita o envio antigo de filial que saiu pelo WhatsApp da Ka.
+  assert.equal(pickRecoveryReplyTenant([
+    { tenantId: "tenant_filial_a", sentAt: old },
+    { tenantId: "tenant_filial_b", sentAt: newer },
+  ], "tenant_loja1"), "tenant_filial_b");
+  assert.equal(pickRecoveryReplyTenant([], "tenant_loja1"), null);
 });
