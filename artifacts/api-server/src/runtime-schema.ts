@@ -1952,18 +1952,56 @@ async function ensureWhatsappRecoverySendsTable(databaseName: string): Promise<v
     await pool.query(`
       CREATE TABLE whatsapp_recovery_sends (
         phone VARCHAR(32) NOT NULL,
-        tenant_id VARCHAR(255) NULL,
+        tenant_id VARCHAR(255) NOT NULL DEFAULT 'tenant_loja1',
         customer_name VARCHAR(255) NULL,
         last_order_at TIMESTAMP NULL,
         sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         answer VARCHAR(32) NULL,
-        PRIMARY KEY (phone)
+        legacy_ka_number TINYINT(1) NOT NULL DEFAULT 0,
+        PRIMARY KEY (tenant_id, phone),
+        INDEX idx_whatsapp_recovery_phone (phone)
       )
     `);
     return;
   }
   if (!(await columnExists("whatsapp_recovery_sends", "answer", databaseName))) {
     await pool.query("ALTER TABLE whatsapp_recovery_sends ADD COLUMN answer VARCHAR(32) NULL");
+  }
+  // A Ka e cada filial têm a própria lista de envios. Antes a chave era só o telefone.
+  try {
+    await ensureWhatsappRecoverySendsPerTenant(databaseName);
+  } catch (error) {
+    console.error("[RuntimeSchema] whatsapp_recovery_sends por loja falhou:", error);
+  }
+}
+
+async function ensureWhatsappRecoverySendsPerTenant(databaseName: string): Promise<void> {
+  if (!(await columnExists("whatsapp_recovery_sends", "legacy_ka_number", databaseName))) {
+    await pool.query("ALTER TABLE whatsapp_recovery_sends ADD COLUMN legacy_ka_number TINYINT(1) NOT NULL DEFAULT 0");
+  }
+  const [pkRows] = await pool.query(
+    `
+      SELECT COLUMN_NAME AS columnName
+      FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'whatsapp_recovery_sends' AND INDEX_NAME = 'PRIMARY'
+      ORDER BY SEQ_IN_INDEX
+    `,
+    [databaseName],
+  );
+  const pkColumns = Array.isArray(pkRows) ? (pkRows as Array<{ columnName?: string }>).map((row) => String(row.columnName || "").toLowerCase()) : [];
+  if (pkColumns.join(",") !== "tenant_id,phone") {
+    await pool.query("UPDATE whatsapp_recovery_sends SET tenant_id = 'tenant_loja1' WHERE tenant_id IS NULL OR tenant_id = ''");
+    // Envio de filial feito até aqui saiu pelo WhatsApp da Ka: a resposta ainda chega pelo webhook da Ka.
+    await pool.query("UPDATE whatsapp_recovery_sends SET legacy_ka_number = 1 WHERE tenant_id <> 'tenant_loja1'");
+    await pool.query(`
+      ALTER TABLE whatsapp_recovery_sends
+        MODIFY tenant_id VARCHAR(255) NOT NULL DEFAULT 'tenant_loja1',
+        DROP PRIMARY KEY,
+        ADD PRIMARY KEY (tenant_id, phone)
+    `);
+  }
+  if (!(await indexExists("whatsapp_recovery_sends", "idx_whatsapp_recovery_phone", databaseName))) {
+    await pool.query("CREATE INDEX idx_whatsapp_recovery_phone ON whatsapp_recovery_sends (phone)");
   }
 }
 
