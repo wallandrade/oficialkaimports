@@ -114,7 +114,7 @@ function postSchedule(row: {
   durationDays: number | null;
 }): ScheduleInput | null {
   const mode = row.scheduleMode;
-  if (mode !== "once" && mode !== "times" && mode !== "interval") return null;
+  if (mode !== "once" && mode !== "times" && mode !== "interval" && mode !== "daily") return null;
   let scheduleTimes: string[] = [];
   if (row.scheduleTimes) {
     try {
@@ -189,7 +189,7 @@ export async function runWhatsappGroupTick(now = new Date()): Promise<void> {
   for (const post of posts) {
     const schedule = postSchedule(post);
     if (!schedule || !post.imageUrl.startsWith("https://")) continue;
-    const slots = customSlots(schedule);
+    const slots = customSlots(schedule, now);
     const caption = buildCustomCaption(post.caption, post.linkUrl || "", post.imageUrl);
     for (const slot of slots) {
       const slotKey = formatSpLocal(slot);

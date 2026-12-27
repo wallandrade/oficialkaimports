@@ -15,9 +15,11 @@ import {
   GROUP_SETTING_KEYS,
   MAX_CAPTION,
   MAX_LINK,
+  normalizeScheduleMode,
   parseCustomSchedule,
   parseGroupChats,
   parseProductIds,
+  visibleCustomPosts,
   zapiMainCredentials,
   type ScheduleInput,
   type ScheduleMode,
@@ -105,11 +107,11 @@ async function snapshot() {
       isSoldOut: Boolean(row.isSoldOut),
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-  const postRows = await db
+  const allPostRows = await db
     .select()
     .from(whatsappGroupCustomPostsTable)
-    .orderBy(desc(whatsappGroupCustomPostsTable.createdAt))
-    .limit(30);
+    .orderBy(desc(whatsappGroupCustomPostsTable.createdAt));
+  const postRows = visibleCustomPosts(allPostRows, previousSchedule, new Date());
 
   return {
     campaignEnabled: enabledRaw.trim() === "1",
@@ -123,7 +125,7 @@ async function snapshot() {
 }
 
 function presentPost(row: typeof whatsappGroupCustomPostsTable.$inferSelect) {
-  const mode: ScheduleMode = row.scheduleMode === "times" || row.scheduleMode === "interval" ? row.scheduleMode : "once";
+  const mode: ScheduleMode = normalizeScheduleMode(row.scheduleMode);
   return {
     id: row.id,
     imageUrl: row.imageUrl,
@@ -138,7 +140,7 @@ function presentPost(row: typeof whatsappGroupCustomPostsTable.$inferSelect) {
 }
 
 function previousSchedule(row: typeof whatsappGroupCustomPostsTable.$inferSelect): ScheduleInput {
-  const mode: ScheduleMode = row.scheduleMode === "times" || row.scheduleMode === "interval" ? row.scheduleMode : "once";
+  const mode: ScheduleMode = normalizeScheduleMode(row.scheduleMode);
   return {
     scheduledAt: row.scheduledAt,
     scheduleMode: mode,
