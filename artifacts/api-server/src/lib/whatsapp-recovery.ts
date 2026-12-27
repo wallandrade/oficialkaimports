@@ -1,5 +1,5 @@
 import { db, ordersTable, pool, sellersTable, tenantSettingsTable, whatsappRecoverySendsTable } from "@workspace/db";
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import type { ResultSetHeader } from "mysql2";
 import { DEFAULT_TENANT_ID } from "./tenant-context";
 import { normalizeWhatsappPhone } from "./whatsapp-notices";
@@ -60,6 +60,36 @@ export type RecoverySent = {
   phone: string;
   lastOrderAt: Date | null;
 };
+
+/** Loja dona do pedido ou do envio. Vazio conta como a Ka (loja principal). */
+export function recoveryTenantId(raw: unknown): string {
+  return String(raw ?? "").trim() || DEFAULT_TENANT_ID;
+}
+
+/** Cada loja só enxerga os próprios pedidos e envios: a Ka não pega filial, e filial não pega a Ka nem outra filial. */
+export function recoveryBelongsToTenant(rowTenantId: unknown, tenantId: string): boolean {
+  return recoveryTenantId(rowTenantId) === recoveryTenantId(tenantId);
+}
+
+function ordersOfTenant(tenantId: string) {
+  const tenant = recoveryTenantId(tenantId);
+  if (tenant === DEFAULT_TENANT_ID) {
+    return or(eq(ordersTable.tenantId, tenant), isNull(ordersTable.tenantId), eq(ordersTable.tenantId, ""));
+  }
+  return eq(ordersTable.tenantId, tenant);
+}
+
+function sendsOfTenant(tenantId: string) {
+  const tenant = recoveryTenantId(tenantId);
+  if (tenant === DEFAULT_TENANT_ID) {
+    return or(
+      eq(whatsappRecoverySendsTable.tenantId, tenant),
+      isNull(whatsappRecoverySendsTable.tenantId),
+      eq(whatsappRecoverySendsTable.tenantId, ""),
+    );
+  }
+  return eq(whatsappRecoverySendsTable.tenantId, tenant);
+}
 
 export function recoveryFirstName(name: string): string {
   const word = String(name || "").trim().split(/\s+/).filter(Boolean)[0];
@@ -283,6 +313,21 @@ async function settingValue(tenantId: string, key: string): Promise<string> {
   return String(rows[0]?.value || "").trim();
 }
 
+/**
+ * O envio direto usa o Z-API da Ka (credenciais do servidor). Filial nunca usa:
+ * ela manda só pelo n8n dela, com a URL salva na própria loja.
+ */
+export function recoveryDirectUnavailable(channel: string, tenantId: string): boolean {
+  return channel === "direto" && recoveryTenantId(tenantId) !== DEFAULT_TENANT_ID;
+}
+
+export function recoveryCanSend(input: { channel: string; tenantId: string; webhookUrl: string; zapiReady: boolean }): boolean {
+  if (input.channel === "direto") {
+    return !recoveryDirectUnavailable(input.channel, input.tenantId) && input.zapiReady;
+  }
+  return Boolean(String(input.webhookUrl || "").trim());
+}
+
 export async function recoverySettings(tenantId = DEFAULT_TENANT_ID) {
   const [enabledRaw, daysRaw, limitRaw, startRaw, endRaw, message, webhook, channel] = await Promise.all([
     settingValue(tenantId, "n8n_recovery_enabled"),
@@ -307,7 +352,9 @@ export async function recoverySettings(tenantId = DEFAULT_TENANT_ID) {
     startHour: hours.startHour,
     endHour: hours.endHour,
     message: !message || message === RECOVERY_OLD_MESSAGE ? RECOVERY_DEFAULT_MESSAGE : message,
-    webhookConfigured: channel === "direto" ? zapiInstanceReady("main") : Boolean(webhook),
+    channel,
+    directUnavailable: recoveryDirectUnavailable(channel, tenantId),
+    webhookConfigured: recoveryCanSend({ channel, tenantId, webhookUrl: webhook, zapiReady: zapiInstanceReady("main") }),
   };
 }
 
@@ -386,7 +433,7 @@ export function addRecoverySpend(spentCents: Map<string, number>, phone: string,
   spentCents.set(key, (spentCents.get(key) || 0) + Math.round(amount * 100));
 }
 
-async function loadPaidOrders(): Promise<{ customers: RecoveryCustomer[]; spentCents: Map<string, number>; paidAt: Map<string, Date[]>; paidSales: Map<string, RecoveryPaidSale[]> }> {
+async function loadPaidOrders(tenantId: string): Promise<{ customers: RecoveryCustomer[]; spentCents: Map<string, number>; paidAt: Map<string, Date[]>; paidSales: Map<string, RecoveryPaidSale[]> }> {
   const rows = await db
     .select({
       id: ordersTable.id,
@@ -400,7 +447,7 @@ async function loadPaidOrders(): Promise<{ customers: RecoveryCustomer[]; spentC
       discountAmount: ordersTable.discountAmount,
     })
     .from(ordersTable)
-    .where(inArray(ordersTable.status, ["paid", "completed"]));
+    .where(and(inArray(ordersTable.status, ["paid", "completed"]), ordersOfTenant(tenantId)));
   const byPhone = new Map<string, RecoveryCustomer>();
   const spentCents = new Map<string, number>();
   const paidAt = new Map<string, Date[]>();
@@ -428,35 +475,37 @@ async function loadPaidOrders(): Promise<{ customers: RecoveryCustomer[]; spentC
   return { customers: [...byPhone.values()], spentCents, paidAt, paidSales };
 }
 
-async function loadCustomers(): Promise<RecoveryCustomer[]> {
-  return (await loadPaidOrders()).customers;
+async function loadCustomers(tenantId: string): Promise<RecoveryCustomer[]> {
+  return (await loadPaidOrders(tenantId)).customers;
 }
 
-async function loadSends(): Promise<RecoverySent[]> {
+async function loadSends(tenantId: string): Promise<RecoverySent[]> {
   const rows = await db.select({
     phone: whatsappRecoverySendsTable.phone,
     lastOrderAt: whatsappRecoverySendsTable.lastOrderAt,
-  }).from(whatsappRecoverySendsTable);
+  }).from(whatsappRecoverySendsTable).where(sendsOfTenant(tenantId));
   return rows.map((row) => ({ phone: row.phone, lastOrderAt: row.lastOrderAt }));
 }
 
-export async function recoverySnapshot(tenantId = DEFAULT_TENANT_ID) {
+export async function recoverySnapshot(tenantIdRaw: string = DEFAULT_TENANT_ID) {
+  const tenantId = recoveryTenantId(tenantIdRaw);
   const settings = await recoverySettings(tenantId);
-  const [paid, sent, ignored] = await Promise.all([loadPaidOrders(), loadSends(), ignoredPhones()]);
+  const [paid, sent, ignored] = await Promise.all([loadPaidOrders(tenantId), loadSends(tenantId), ignoredPhones()]);
   const customers = paid.customers;
   const now = new Date();
   const waiting = countRecoveryWaiting({ customers, sent, ignored, now, days: settings.days });
   const sentTodayRows = await db
     .select({ phone: whatsappRecoverySendsTable.phone })
     .from(whatsappRecoverySendsTable)
-    .where(gte(whatsappRecoverySendsTable.sentAt, saoPauloDayStart(now)));
+    .where(and(sendsOfTenant(tenantId), gte(whatsappRecoverySendsTable.sentAt, saoPauloDayStart(now))));
   const allSends = await db
     .select({
       phone: whatsappRecoverySendsTable.phone,
       sentAt: whatsappRecoverySendsTable.sentAt,
       customerName: whatsappRecoverySendsTable.customerName,
     })
-    .from(whatsappRecoverySendsTable);
+    .from(whatsappRecoverySendsTable)
+    .where(sendsOfTenant(tenantId));
   let recoveredCount = 0;
   let recoveredCents = 0;
   const recoveredPhones = new Set<string>();
@@ -478,6 +527,7 @@ export async function recoverySnapshot(tenantId = DEFAULT_TENANT_ID) {
   const recent = await db
     .select()
     .from(whatsappRecoverySendsTable)
+    .where(sendsOfTenant(tenantId))
     .orderBy(desc(whatsappRecoverySendsTable.sentAt))
     .limit(30);
   const answerRows = await db
@@ -486,6 +536,7 @@ export async function recoverySnapshot(tenantId = DEFAULT_TENANT_ID) {
       count: sql<number>`count(*)`,
     })
     .from(whatsappRecoverySendsTable)
+    .where(sendsOfTenant(tenantId))
     .groupBy(whatsappRecoverySendsTable.answer);
   const counts = new Map<string, number>();
   for (const row of answerRows) counts.set(String(row.answer || ""), Number(row.count) || 0);
@@ -524,21 +575,21 @@ async function claimSend(customer: RecoveryCustomer, tenantId: string): Promise<
 
   const [updated] = await pool.query(
     `UPDATE whatsapp_recovery_sends
-     SET tenant_id = ?, customer_name = ?, last_order_at = ?, sent_at = NOW()
-     WHERE phone = ?
+     SET customer_name = ?, last_order_at = ?, sent_at = NOW()
+     WHERE tenant_id = ? AND phone = ?
        AND last_order_at IS NOT NULL
        AND ? >= DATE_ADD(last_order_at, INTERVAL 1 DAY)`,
-    [tenantId, name, customer.lastAt, customer.phone, customer.lastAt],
+    [name, customer.lastAt, tenantId, customer.phone, customer.lastAt],
   ) as unknown as [ResultSetHeader, unknown];
   return updated.affectedRows === 1;
 }
 
-async function releaseSend(phone: string): Promise<void> {
-  await pool.query("DELETE FROM whatsapp_recovery_sends WHERE phone = ?", [phone]);
+async function releaseSend(phone: string, tenantId: string): Promise<void> {
+  await pool.query("DELETE FROM whatsapp_recovery_sends WHERE tenant_id = ? AND phone = ?", [tenantId, phone]);
 }
 
 export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?: boolean } = {}): Promise<{ sent: boolean; reason: string; phone?: string }> {
-  const tenantId = input.tenantId || DEFAULT_TENANT_ID;
+  const tenantId = recoveryTenantId(input.tenantId);
   const settings = await recoverySettings(tenantId);
   if (!settings.enabled) return { sent: false, reason: "desligada" };
   if (!settings.webhookConfigured) return { sent: false, reason: "sem_url" };
@@ -546,10 +597,10 @@ export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?:
   const sentToday = await db
     .select({ phone: whatsappRecoverySendsTable.phone })
     .from(whatsappRecoverySendsTable)
-    .where(gte(whatsappRecoverySendsTable.sentAt, saoPauloDayStart()));
+    .where(and(sendsOfTenant(tenantId), gte(whatsappRecoverySendsTable.sentAt, saoPauloDayStart())));
   if (sentToday.length >= settings.dailyLimit) return { sent: false, reason: "limite_do_dia" };
 
-  const [customers, sent, ignored] = await Promise.all([loadCustomers(), loadSends(), ignoredPhones()]);
+  const [customers, sent, ignored] = await Promise.all([loadCustomers(tenantId), loadSends(tenantId), ignoredPhones()]);
   const customer = pickRecoveryCandidate({
     customers,
     sent,
@@ -564,6 +615,10 @@ export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?:
   const message = recoveryMessage(settings.message, customer.name);
   const optionList = recoveryOptionList();
   const channel = await readWhatsappChannel("recovery", tenantId);
+  if (recoveryDirectUnavailable(channel, tenantId)) {
+    await releaseSend(customer.phone, tenantId);
+    return { sent: false, reason: "sem_credencial_da_loja" };
+  }
   const menuUrl = await resolveWhatsappWebhookUrl({ event: "support_menu", tenantId, secondInstance: false });
   const recoveryUrl = await resolveWhatsappWebhookUrl({ event: "recovery", tenantId, secondInstance: false });
   const notice = channel === "direto"
@@ -583,33 +638,36 @@ export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?:
           : false,
     };
   if (!notice.ok) {
-    await releaseSend(customer.phone);
+    await releaseSend(customer.phone, tenantId);
     return { sent: false, reason: channel === "direto" ? "zapi_falhou" : "n8n_falhou" };
   }
   return { sent: true, reason: "enviado", phone: customer.phone };
 }
 
-export async function recordRecoveryAnswer(phone: string, answerId: string): Promise<boolean> {
+export async function recordRecoveryAnswer(phone: string, answerId: string, tenantIdRaw: string = DEFAULT_TENANT_ID): Promise<boolean> {
   const answer = recoveryAnswerId(answerId);
   const keys = recoveryPhoneKeys(phone);
   if (!answer || keys.length === 0) return false;
+  const tenantId = recoveryTenantId(tenantIdRaw);
   const [result] = await pool.query(
     `UPDATE whatsapp_recovery_sends
      SET answer = ?
-     WHERE phone IN (${keys.map(() => "?").join(",")})
+     WHERE tenant_id = ?
+       AND phone IN (${keys.map(() => "?").join(",")})
        AND (answer IS NULL OR answer = '')`,
-    [answer, ...keys],
+    [answer, tenantId, ...keys],
   ) as unknown as [ResultSetHeader, unknown];
   return result.affectedRows > 0;
 }
 
-export async function phoneHasRecentRecovery(phone: string, now = new Date()): Promise<boolean> {
+export async function phoneHasRecentRecovery(phone: string, tenantIdRaw: string = DEFAULT_TENANT_ID, now = new Date()): Promise<boolean> {
   const keys = recoveryPhoneKeys(phone);
   if (keys.length === 0) return false;
   const rows = await db
     .select({ sentAt: whatsappRecoverySendsTable.sentAt })
     .from(whatsappRecoverySendsTable)
-    .where(inArray(whatsappRecoverySendsTable.phone, keys))
+    .where(and(sendsOfTenant(tenantIdRaw), inArray(whatsappRecoverySendsTable.phone, keys)))
+    .orderBy(desc(whatsappRecoverySendsTable.sentAt))
     .limit(1);
   const sentAt = rows[0]?.sentAt;
   if (!sentAt) return false;

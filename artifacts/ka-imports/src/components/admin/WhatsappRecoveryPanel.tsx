@@ -10,6 +10,7 @@ type Snapshot = {
   endHour: number;
   message: string;
   webhookConfigured: boolean;
+  directUnavailable?: boolean;
   waiting: number;
   sentToday: number;
   survey?: {
@@ -140,10 +141,12 @@ export function WhatsappRecoveryPanel() {
       <div>
         <h2 className="text-lg font-bold">Recuperação</h2>
         <p className="text-sm text-muted-foreground">
-          Pergunta, no WhatsApp, o que levou o cliente a parar de comprar. Começa pelos mais antigos. Entre {data?.startHour ?? 10}h e {data?.endHour ?? 19}h, no horário de São Paulo, até o limite do dia.
+          Pergunta, no WhatsApp, o que levou o cliente a parar de comprar. Só clientes que compraram nesta loja. Começa pelos mais antigos. Entre {data?.startHour ?? 10}h e {data?.endHour ?? 19}h, no horário de São Paulo, até o limite do dia.
         </p>
       </div>
-      {data && !data.webhookConfigured ? (
+      {data?.directUnavailable ? (
+        <p className="text-sm text-amber-700">Esta loja está no envio direto, que é o WhatsApp da Ka. Cada loja usa a própria automação: escolha n8n e salve a URL de Recuperação desta loja em Configuração, na seção WhatsApp (n8n).</p>
+      ) : data && !data.webhookConfigured ? (
         <p className="text-sm text-amber-700">Salve a URL de Recuperação em Configuração, na seção WhatsApp (n8n), antes de ligar.</p>
       ) : null}
       <div className="grid grid-cols-2 gap-3">

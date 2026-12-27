@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addRecoverySpend, canonicalRecoveryPhone, paidTimesForRecoveryPhone, pickRecoveryCandidate, recoveryAmountAfterMessage, recoveryAnswerId, recoveryMessage, recoveryOptionList, recoveryOrderAmount, recoveryQuietHours, recoveryRecoveredPercent, recoveryReplyMessage, recoverySaleAfterMessage, salesForRecoveryPhone, recoverySurveyStats, RECOVERY_PRICE_ASK, RECOVERY_THANKS } from "./whatsapp-recovery";
+import { addRecoverySpend, canonicalRecoveryPhone, paidTimesForRecoveryPhone, pickRecoveryCandidate, recoveryAmountAfterMessage, recoveryAnswerId, recoveryBelongsToTenant, recoveryCanSend, recoveryDirectUnavailable, recoveryMessage, recoveryOptionList, recoveryOrderAmount, recoveryQuietHours, recoveryRecoveredPercent, recoveryReplyMessage, recoverySaleAfterMessage, salesForRecoveryPhone, recoverySurveyStats, recoveryTenantId, RECOVERY_PRICE_ASK, RECOVERY_THANKS } from "./whatsapp-recovery";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -107,4 +107,30 @@ test("venda paga depois da mensagem marca recuperado", () => {
 test("mensagem troca o primeiro nome", () => {
   const text = recoveryMessage("Oi, {nome}.", "Maria Silva");
   assert.equal(text, "Oi, Maria.");
+});
+
+test("recuperação separa a Ka das filiais e uma filial da outra", () => {
+  assert.equal(recoveryTenantId(""), "tenant_loja1");
+  assert.equal(recoveryTenantId(null), "tenant_loja1");
+  assert.equal(recoveryTenantId(" tenant_filial_a "), "tenant_filial_a");
+  assert.equal(recoveryBelongsToTenant(null, "tenant_loja1"), true);
+  assert.equal(recoveryBelongsToTenant("", "tenant_loja1"), true);
+  assert.equal(recoveryBelongsToTenant("tenant_loja1", "tenant_loja1"), true);
+  assert.equal(recoveryBelongsToTenant("tenant_filial_a", "tenant_loja1"), false);
+  assert.equal(recoveryBelongsToTenant("tenant_loja1", "tenant_filial_a"), false);
+  assert.equal(recoveryBelongsToTenant(null, "tenant_filial_a"), false);
+  assert.equal(recoveryBelongsToTenant("tenant_filial_b", "tenant_filial_a"), false);
+  assert.equal(recoveryBelongsToTenant("tenant_filial_a", "tenant_filial_a"), true);
+});
+
+test("filial manda só com a automação dela, nunca com o WhatsApp da Ka", () => {
+  assert.equal(recoveryDirectUnavailable("direto", "tenant_loja1"), false);
+  assert.equal(recoveryDirectUnavailable("direto", ""), false);
+  assert.equal(recoveryDirectUnavailable("direto", "tenant_filial_a"), true);
+  assert.equal(recoveryDirectUnavailable("n8n", "tenant_filial_a"), false);
+  assert.equal(recoveryCanSend({ channel: "direto", tenantId: "tenant_loja1", webhookUrl: "", zapiReady: true }), true);
+  assert.equal(recoveryCanSend({ channel: "direto", tenantId: "tenant_loja1", webhookUrl: "", zapiReady: false }), false);
+  assert.equal(recoveryCanSend({ channel: "direto", tenantId: "tenant_filial_a", webhookUrl: "https://n8n.filial/x", zapiReady: true }), false);
+  assert.equal(recoveryCanSend({ channel: "n8n", tenantId: "tenant_filial_a", webhookUrl: "https://n8n.filial/x", zapiReady: true }), true);
+  assert.equal(recoveryCanSend({ channel: "n8n", tenantId: "tenant_filial_a", webhookUrl: "", zapiReady: true }), false);
 });

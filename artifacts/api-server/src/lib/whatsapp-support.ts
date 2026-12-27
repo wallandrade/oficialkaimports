@@ -506,8 +506,8 @@ export async function handleWhatsappSupportInbound(rawBody: unknown, token: stri
   const text = readText(body);
   let session = await readSession(phone);
   const clicked = recoveryAnswerId(readChoice(body) || (session ? "" : text));
-  if (clicked && await phoneHasRecentRecovery(phone)) {
-    await recordRecoveryAnswer(phone, clicked);
+  if (clicked && await phoneHasRecentRecovery(phone, auth.tenantId)) {
+    await recordRecoveryAnswer(phone, clicked, auth.tenantId);
     await sendText({
       tenantId: auth.tenantId,
       secondInstance,
@@ -516,7 +516,7 @@ export async function handleWhatsappSupportInbound(rawBody: unknown, token: stri
     });
     return { status: 200 };
   }
-  if (!session && await phoneHasRecentRecovery(phone)) {
+  if (!session && await phoneHasRecentRecovery(phone, auth.tenantId)) {
     await sendText({
       tenantId: auth.tenantId,
       secondInstance,
