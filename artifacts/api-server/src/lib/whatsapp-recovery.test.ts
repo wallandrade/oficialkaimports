@@ -138,20 +138,26 @@ test("filial manda só com a automação dela, nunca com o WhatsApp da Ka", () =
 test("resposta da pesquisa vai para a loja certa", () => {
   const old = new Date("2026-12-20T12:00:00.000Z");
   const newer = new Date("2026-12-26T12:00:00.000Z");
+  const tenantOf = (pick: ReturnType<typeof pickRecoveryReplyTenant>) => pick?.tenantId ?? null;
   // Webhook da filial: só envios da própria filial.
-  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_a", sentAt: old }], "tenant_filial_a"), "tenant_filial_a");
+  assert.equal(tenantOf(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_a", sentAt: old }], "tenant_filial_a")), "tenant_filial_a");
   assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_loja1", sentAt: old }], "tenant_filial_a"), null);
-  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_b", sentAt: old }], "tenant_filial_a"), null);
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_b", sentAt: old, legacyKaNumber: true }], "tenant_filial_a"), null);
   // Webhook da Ka: envio da Ka primeiro, mesmo mais antigo.
-  assert.equal(pickRecoveryReplyTenant([
-    { tenantId: "tenant_filial_a", sentAt: newer },
+  const ka = pickRecoveryReplyTenant([
+    { tenantId: "tenant_filial_a", sentAt: newer, legacyKaNumber: true },
     { tenantId: "tenant_loja1", sentAt: old },
-  ], "tenant_loja1"), "tenant_loja1");
-  assert.equal(pickRecoveryReplyTenant([{ tenantId: null, sentAt: old }], ""), "tenant_loja1");
-  // Sem envio da Ka: aceita o envio antigo de filial que saiu pelo WhatsApp da Ka.
-  assert.equal(pickRecoveryReplyTenant([
-    { tenantId: "tenant_filial_a", sentAt: old },
-    { tenantId: "tenant_filial_b", sentAt: newer },
-  ], "tenant_loja1"), "tenant_filial_b");
+  ], "tenant_loja1");
+  assert.deepEqual(ka, { tenantId: "tenant_loja1", legacyOnly: false, sentAt: old });
+  assert.equal(tenantOf(pickRecoveryReplyTenant([{ tenantId: null, sentAt: old }], "")), "tenant_loja1");
+  // Sem envio da Ka: só envio antigo de filial (saiu pelo WhatsApp da Ka).
+  const legacy = pickRecoveryReplyTenant([
+    { tenantId: "tenant_filial_a", sentAt: old, legacyKaNumber: true },
+    { tenantId: "tenant_filial_b", sentAt: newer, legacyKaNumber: false },
+  ], "tenant_loja1");
+  assert.deepEqual(legacy, { tenantId: "tenant_filial_a", legacyOnly: true, sentAt: old });
+  // Envio novo de filial (n8n dela) nunca entra pela Ka.
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_b", sentAt: newer, legacyKaNumber: false }], "tenant_loja1"), null);
+  assert.equal(pickRecoveryReplyTenant([{ tenantId: "tenant_filial_b", sentAt: newer }], "tenant_loja1"), null);
   assert.equal(pickRecoveryReplyTenant([], "tenant_loja1"), null);
 });

@@ -575,7 +575,7 @@ async function claimSend(customer: RecoveryCustomer, tenantId: string): Promise<
 
   const [updated] = await pool.query(
     `UPDATE whatsapp_recovery_sends
-     SET customer_name = ?, last_order_at = ?, sent_at = NOW()
+     SET customer_name = ?, last_order_at = ?, sent_at = NOW(), legacy_ka_number = 0
      WHERE tenant_id = ? AND phone = ?
        AND last_order_at IS NOT NULL
        AND ? >= DATE_ADD(last_order_at, INTERVAL 1 DAY)`,
@@ -644,37 +644,42 @@ export async function sendNextRecovery(input: { tenantId?: string; ignoreHours?:
   return { sent: true, reason: "enviado", phone: customer.phone };
 }
 
-export type RecoveryReplyRow = { tenantId: string | null; sentAt: Date | null };
+export type RecoveryReplyRow = { tenantId: string | null; sentAt: Date | null; legacyKaNumber?: boolean | null };
+
+export type RecoveryReplyPick = { tenantId: string; legacyOnly: boolean; sentAt: Date | null };
 
 /**
- * Loja do envio que a resposta atende. Primeiro a loja do webhook que recebeu.
- * Sem envio dela, o webhook da Ka ainda aceita o envio de filial mais recente:
- * antes da separação por loja, filial no envio direto mandava pelo WhatsApp da Ka.
+ * Envio que a resposta atende. Primeiro os envios da loja do webhook que recebeu.
+ * Sem envio dela, o webhook da Ka só aceita envio de filial marcado como antigo:
+ * feito antes da separação por loja, quando filial no envio direto mandava pelo WhatsApp da Ka.
+ * Envio novo de filial (pelo n8n dela) nunca entra pela Ka. A marca some quando a filial reenvia,
+ * e a janela de 14 dias encerra o resto sozinha.
  */
-export function pickRecoveryReplyTenant(rows: readonly RecoveryReplyRow[], webhookTenantId: string): string | null {
+export function pickRecoveryReplyTenant(rows: readonly RecoveryReplyRow[], webhookTenantId: string): RecoveryReplyPick | null {
   const webhookTenant = recoveryTenantId(webhookTenantId);
-  const sorted = [...rows].sort((a, b) => (b.sentAt?.getTime() || 0) - (a.sentAt?.getTime() || 0));
-  const own = sorted.find((row) => recoveryTenantId(row.tenantId) === webhookTenant);
-  if (own) return webhookTenant;
+  const newest = (list: RecoveryReplyRow[]) => [...list].sort((a, b) => (b.sentAt?.getTime() || 0) - (a.sentAt?.getTime() || 0))[0];
+  const own = rows.filter((row) => recoveryTenantId(row.tenantId) === webhookTenant);
+  if (own.length > 0) return { tenantId: webhookTenant, legacyOnly: false, sentAt: newest(own)?.sentAt ?? null };
   if (webhookTenant !== DEFAULT_TENANT_ID) return null;
-  return sorted[0] ? recoveryTenantId(sorted[0].tenantId) : null;
+  const legacy = rows.filter((row) => row.legacyKaNumber === true && recoveryTenantId(row.tenantId) !== DEFAULT_TENANT_ID);
+  const pick = newest(legacy);
+  if (!pick) return null;
+  return { tenantId: recoveryTenantId(pick.tenantId), legacyOnly: true, sentAt: pick.sentAt ?? null };
 }
 
-async function replySend(phone: string, webhookTenantId: string): Promise<{ tenantId: string; sentAt: Date | null; keys: string[] } | null> {
+async function replySend(phone: string, webhookTenantId: string): Promise<(RecoveryReplyPick & { keys: string[] }) | null> {
   const keys = recoveryPhoneKeys(phone);
   if (keys.length === 0) return null;
   const rows = await db
-    .select({ tenantId: whatsappRecoverySendsTable.tenantId, sentAt: whatsappRecoverySendsTable.sentAt })
+    .select({
+      tenantId: whatsappRecoverySendsTable.tenantId,
+      sentAt: whatsappRecoverySendsTable.sentAt,
+      legacyKaNumber: whatsappRecoverySendsTable.legacyKaNumber,
+    })
     .from(whatsappRecoverySendsTable)
     .where(inArray(whatsappRecoverySendsTable.phone, keys));
-  const tenantId = pickRecoveryReplyTenant(rows, webhookTenantId);
-  if (!tenantId) return null;
-  let sentAt: Date | null = null;
-  for (const row of rows) {
-    if (recoveryTenantId(row.tenantId) !== tenantId || !row.sentAt) continue;
-    if (!sentAt || row.sentAt.getTime() > sentAt.getTime()) sentAt = row.sentAt;
-  }
-  return { tenantId, sentAt, keys };
+  const pick = pickRecoveryReplyTenant(rows, webhookTenantId);
+  return pick ? { ...pick, keys } : null;
 }
 
 export async function recordRecoveryAnswer(phone: string, answerId: string, webhookTenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
@@ -687,6 +692,7 @@ export async function recordRecoveryAnswer(phone: string, answerId: string, webh
      SET answer = ?
      WHERE tenant_id = ?
        AND phone IN (${send.keys.map(() => "?").join(",")})
+       ${send.legacyOnly ? "AND legacy_ka_number = 1" : ""}
        AND (answer IS NULL OR answer = '')`,
     [answer, send.tenantId, ...send.keys],
   ) as unknown as [ResultSetHeader, unknown];
