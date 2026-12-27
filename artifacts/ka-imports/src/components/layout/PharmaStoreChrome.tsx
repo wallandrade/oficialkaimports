@@ -187,6 +187,12 @@ export function PharmaStoreChrome({
           >
             🔥 Promoções 🔥
           </Link>
+          <Link
+            href="/calculadora"
+            className="inline-flex h-9 shrink-0 items-center rounded-full border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-800"
+          >
+            Calculadora
+          </Link>
           {categories.map((category) => {
             const selected = pharmaCategorySelected(category, activeCategory);
             return (

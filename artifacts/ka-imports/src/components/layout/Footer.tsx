@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "wouter";
 import { MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export function Footer() {
             <h3 className="ka-footer-heading font-bold text-foreground mb-4">Links Úteis</h3>
             <ul className="ka-footer-links space-y-2 text-sm text-muted-foreground">
               <li><a href="/" className="ka-footer-link hover:text-primary transition-colors">Produtos</a></li>
+              <li><Link href="/calculadora" className="ka-footer-link hover:text-primary transition-colors">Calculadora de dose</Link></li>
               <li>
                 <button
                   type="button"

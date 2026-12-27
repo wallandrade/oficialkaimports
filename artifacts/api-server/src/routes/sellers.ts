@@ -154,6 +154,13 @@ async function saveSellerInOwnStore(input: {
   return true;
 }
 
+/**
+ * Páginas da loja criadas depois que já havia vendedores cadastrados: o link
+ * ka-imports.com/<nome> abre a página, não o vendedor, então o nome não pode
+ * virar código de vendedor novo.
+ */
+const STORE_ROUTE_SLUGS: ReadonlySet<string> = new Set(["calculadora"]);
+
 /** GET /api/sellers — public, returns all sellers [{slug, whatsapp}] */
 router.get("/sellers", async (req, res) => {
   try {
@@ -231,6 +238,10 @@ router.post("/admin/sellers", requireAdminAuth, async (req, res) => {
     if (!slug?.trim()) { res.status(400).json({ error: "MISSING_SLUG" }); return; }
     const clean = slug.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
     if (!clean) { res.status(400).json({ error: "INVALID_SLUG" }); return; }
+    if (STORE_ROUTE_SLUGS.has(clean)) {
+      res.status(400).json({ error: "RESERVED_SLUG", message: "Esse nome já é uma página da loja. Escolha outro código." });
+      return;
+    }
     const wNum = (whatsapp || "").replace(/\D/g, "");
     const hasCommissionValue = hasCommission !== false;
     const normalizedRate = hasCommissionValue ? Math.max(0, Number(commissionRate ?? 5)) : 0;

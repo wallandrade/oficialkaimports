@@ -19,8 +19,9 @@ import {
   type CustomerPackageKind,
 } from "@/lib/customer-split-shipping";
 import { ShippingStatusTimeline } from "@/components/ShippingStatusTimeline";
-import { Copy, DollarSign, Gift, Loader2, LogOut, Package, Save, Ticket, Users, CheckCircle2, Clock, AlertCircle, MessageCircle, Truck, Wallet, X } from "lucide-react";
+import { Calculator, Copy, DollarSign, Gift, Loader2, LogOut, Package, Save, Ticket, Users, CheckCircle2, Clock, AlertCircle, MessageCircle, Truck, Wallet, X } from "lucide-react";
 import { BrandLoader } from "@/components/BrandLoader";
+import PeptideDoseCalculator from "@/components/PeptideDoseCalculator";
 import { toast } from "sonner";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -81,7 +82,7 @@ type CustomerOrder = {
   packages?: CustomerPackage[];
 };
 
-type AccountSection = "orders" | "affiliate" | "raffle" | "wallet";
+type AccountSection = "orders" | "affiliate" | "raffle" | "wallet" | "calculator";
 
 type WalletEntry = {
   id: string;
@@ -727,6 +728,14 @@ export default function CustomerOrders() {
                   <Ticket className="w-4 h-4" />
                   Rifa
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("calculator")}
+                  className={`flex items-center gap-2 min-w-fit lg:min-w-0 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${activeSection === "calculator" ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}
+                >
+                  <Calculator className="w-4 h-4" />
+                  Calculadora
+                </button>
               </div>
             </aside>
 
@@ -1308,6 +1317,8 @@ export default function CustomerOrders() {
                   <p className="text-sm text-muted-foreground mt-2">Em breve esta aba vai mostrar seus números, sorteios e resultados.</p>
                 </div>
               )}
+
+              {activeSection === "calculator" && <PeptideDoseCalculator />}
             </section>
           </div>
         </div>

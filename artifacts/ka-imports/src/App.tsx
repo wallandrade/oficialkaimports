@@ -157,6 +157,7 @@ const RafflePix           = lazy(() => import("@/pages/RafflePix"));
 const RaffleConsulta      = lazy(() => import("@/pages/RaffleConsulta"));
 const NotFound            = lazy(() => import("@/pages/not-found"));
 const WhatsAppGroup2      = lazy(() => import("@/pages/WhatsAppGroup2"));
+const DoseCalculatorPage  = lazy(() => import("@/pages/DoseCalculatorPage"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -334,6 +335,7 @@ function Router() {
         <Route path="/kyc/:orderId"     component={KYCSubmit} />
         <Route path="/suporte"          component={Support} />
         <Route path="/frete"            component={FreightLookup} />
+        <Route path="/calculadora"      component={DoseCalculatorPage} />
         <Route path="/corrigir-entrega" component={CorrigirEntrega} />
         <Route path="/rifas/consulta"   component={RaffleConsulta} />
         <Route path="/rifas/pix/:id"    component={RafflePix} />
