@@ -23,6 +23,8 @@ interface StoredPix {
   pixImage?: string;
   /** Pix pela chave da loja: valor exato (com o desconto de centavos que identifica o pedido). */
   pixAmount?: number;
+  /** Motoboy com Pix só da entrega: o cliente paga isto quando o motoboy chegar. */
+  amountDueOnDelivery?: number;
   orderId: string;
   /** Número do pedido que aparece no admin. */
   orderNumber?: number | null;
@@ -194,6 +196,7 @@ export default function PixPayment() {
           pixBase64:     response.pixBase64,
           pixImage:      response.pixImage,
           pixAmount:     typeof response.pixAmount === "number" ? response.pixAmount : undefined,
+          amountDueOnDelivery: storedPix?.amountDueOnDelivery,
           orderNumber:   storedPix?.orderNumber ?? null,
           orderRef:      storedPix?.orderRef ?? null,
           orderId:       orderData.orderId,
@@ -369,6 +372,14 @@ export default function PixPayment() {
                     <p className="text-xs text-muted-foreground">
                       Pague exatamente este valor, com os centavos. Eles identificam o seu pedido.
                     </p>
+                  </div>
+                ) : null}
+
+                {/* Motoboy com Pix só da entrega */}
+                {typeof storedPix?.amountDueOnDelivery === "number" && storedPix.amountDueOnDelivery > 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 text-center">
+                    Este Pix é só da entrega do motoboy. Quando ele chegar, você paga o restante:{" "}
+                    <span className="font-bold">{formatCurrency(storedPix.amountDueOnDelivery)}</span>.
                   </div>
                 ) : null}
 

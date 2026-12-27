@@ -11,10 +11,16 @@ export function pickFreeShippingMinSubtotal(input: {
   neighborhoodId?: unknown;
   standardMin: number | null;
   motoboyMin: number | null;
+  /**
+   * Motoboy com Pix só da entrega ligado: o motoboy nunca sai grátis (o
+   * Pix cobra a taxa), então o "Frete grátis Motoboy" não vale.
+   */
+  motoboyNeverFree?: boolean;
 }): number | null {
   const neighborhoodId = String(input.neighborhoodId ?? "").trim();
   if (neighborhoodId === "dist" || neighborhoodId.startsWith("dist_")) return null;
-  return isMotoboyShippingType(input.shippingType) ? input.motoboyMin : input.standardMin;
+  if (isMotoboyShippingType(input.shippingType)) return input.motoboyNeverFree ? null : input.motoboyMin;
+  return input.standardMin;
 }
 
 export function resolveShippingCostWithFreeThreshold(input: {

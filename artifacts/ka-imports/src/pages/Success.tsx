@@ -84,6 +84,13 @@ export default function Success() {
             </p>
           )}
 
+          {orderInfo && Number(orderInfo.amountDueOnDelivery) >= 0.01 && (
+            <p className="text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-6 text-sm">
+              Você pagou a entrega no Pix. Quando o motoboy chegar, falta pagar{" "}
+              <span className="font-bold">{formatCurrency(Number(orderInfo.amountDueOnDelivery))}</span>.
+            </p>
+          )}
+
           <div className="space-y-4">
             <Button
               size="lg"

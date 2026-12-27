@@ -67,3 +67,23 @@ test("pick usa limiar motoboy so quando o frete e motoboy", () => {
     motoboyMin: 400,
   }), null);
 });
+
+test("motoboy com Pix só da entrega nunca sai grátis; Correios seguem iguais", () => {
+  assert.equal(pickFreeShippingMinSubtotal({
+    shippingType: "Motoboy Centro",
+    standardMin: 1500,
+    motoboyMin: 1650,
+    motoboyNeverFree: true,
+  }), null);
+  assert.equal(pickFreeShippingMinSubtotal({
+    shippingType: "Motoboy Centro",
+    standardMin: 1500,
+    motoboyMin: 1650,
+  }), 1650);
+  assert.equal(pickFreeShippingMinSubtotal({
+    shippingType: "PAC",
+    standardMin: 1500,
+    motoboyMin: 1650,
+    motoboyNeverFree: true,
+  }), 1500);
+});

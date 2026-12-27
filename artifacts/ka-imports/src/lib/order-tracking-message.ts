@@ -36,6 +36,8 @@ export interface OrderInfo {
   discountAmount?: number;
   couponCode?: string;
   total?: number;
+  /** Motoboy com Pix só da entrega: o cliente paga isto quando o motoboy chegar. */
+  amountDueOnDelivery?: number;
 }
 
 export function buildTrackingMessage(info: OrderInfo, formatCurrency: (value: number) => string): string {
@@ -99,6 +101,10 @@ export function buildTrackingMessage(info: OrderInfo, formatCurrency: (value: nu
     lines.push(`  Desconto${couponLabel}: -${formatCurrency(info.discountAmount)}`);
   }
   if (info.total != null) lines.push(`  *Total Pago: ${formatCurrency(info.total)}*`);
+  const dueOnDelivery = Number(info.amountDueOnDelivery);
+  if (Number.isFinite(dueOnDelivery) && dueOnDelivery >= 0.01) {
+    lines.push(`  *A pagar na entrega (motoboy): ${formatCurrency(dueOnDelivery)}*`);
+  }
 
   const sellerLine = orderSellerLine(info.sellerCode).trimEnd();
   if (sellerLine) {

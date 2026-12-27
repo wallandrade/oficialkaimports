@@ -86,6 +86,20 @@ function addressLines(order: {
   ].filter(Boolean);
 }
 
+function brl(value: number): string {
+  return `R$ ${value.toFixed(2).replace(".", ",")}`;
+}
+
+/** Motoboy com Pix só da entrega: lembra o saldo que o cliente paga na chegada (igual à API). */
+function deliveryBalanceLines(order: { amountDueOnDelivery?: unknown }): string[] {
+  const due = Number(order?.amountDueOnDelivery);
+  if (!Number.isFinite(due) || due < 0.01) return [];
+  return [
+    `💵 **Pagamento na entrega:** você já pagou a entrega no Pix. Quando o motoboy chegar, falta pagar **${brl(due)}**.`,
+    "",
+  ];
+}
+
 export function orderToPostPaymentText(order: {
   clientName?: unknown;
   orderNumber?: unknown;
@@ -102,6 +116,7 @@ export function orderToPostPaymentText(order: {
   insuranceAmount?: unknown;
   insurancePlan?: unknown;
   logisticsAllocation?: { promisedHours?: unknown } | null;
+  amountDueOnDelivery?: unknown;
 }): string {
   const products = readProducts(order?.products);
   const productsText = products.length
@@ -128,6 +143,7 @@ export function orderToPostPaymentText(order: {
     "📍 **Entrega:**",
     ...addressLines(order),
     "",
+    ...deliveryBalanceLines(order),
     `⏳ Pedimos que aguarde até **${trackingReleaseHours} horas úteis** para a liberação do código de rastreio. Esse prazo é necessário para organização do envio e para conseguirmos manter um atendimento mais rápido e eficiente para todos os clientes. 🙏`,
     "",
     "Assim que o rastreio estiver disponível, você poderá acompanhar a movimentação do seu pedido. 📲",

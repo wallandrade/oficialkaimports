@@ -26,6 +26,7 @@ import { reserveNextOrderNumber } from "../lib/order-number";
 import { allocateOrderLogistics } from "../lib/order-logistics";
 import { MotoboyScheduleError, type MotoboyScheduleInput, reserveMotoboySchedule } from "../lib/motoboy-delivery-schedule";
 import { isMotoboyShippingType } from "../lib/motoboy-shipping-type";
+import { MOTOBOY_PIX_DELIVERY_ONLY_KEY, parseMotoboyPixDeliveryOnly, splitMotoboyPixPayment } from "../lib/motoboy-pix-split";
 import { cartProductIdsFromItems, isCartEligibleForMotoboy } from "../lib/motoboy-eligible-products";
 import {
   insuranceLinesFromProducts,
@@ -36,6 +37,7 @@ import {
 import { applyStoreCreditToOrder } from "../lib/customer-wallet";
 import { addOrderEvent } from "../lib/order-events";
 import { rememberGatewayChargeProof } from "../lib/pix-charge-proof";
+import { updatedRowCount } from "../lib/pix-settlement";
 import { issueChavePixForOrder, storePixChaveConfig } from "../lib/pix-chave-store";
 import { assignNextOrganicSeller } from "../lib/seller-round-robin";
 import { applyVariantToOrderItem, parseVariantGroups } from "../lib/product-variants";
@@ -43,6 +45,10 @@ import { consumeFlashReservation, FlashOfferError, resolveCheckoutFlash, unitPri
 import { loadActiveOrderBumpsForPricing, resolveBumpLinePrice } from "../lib/order-bump-pricing";
 
 const router: IRouter = Router();
+
+function brl(value: number): string {
+  return `R$ ${value.toFixed(2).replace(".", ",")}`;
+}
 
 type BulkDiscountTierInput = {
   minQty: number;
@@ -187,15 +193,17 @@ async function getFreeShippingMinSubtotal(
   shippingType?: unknown,
   neighborhoodId?: unknown,
 ): Promise<number | null> {
-  const [standardRaw, motoboyRaw] = await Promise.all([
+  const [standardRaw, motoboyRaw, motoboyPixDeliveryOnlyRaw] = await Promise.all([
     getSettingValue("checkout_free_shipping_min_subtotal", tenantId),
     getSettingValue("checkout_free_shipping_min_motoboy", tenantId),
+    getSettingValue(MOTOBOY_PIX_DELIVERY_ONLY_KEY, tenantId),
   ]);
   return pickFreeShippingMinSubtotal({
     shippingType,
     neighborhoodId,
     standardMin: parseFreeShippingMinSubtotalSetting(standardRaw ?? ""),
     motoboyMin: parseFreeShippingMinSubtotalSetting(motoboyRaw ?? ""),
+    motoboyNeverFree: parseMotoboyPixDeliveryOnly(motoboyPixDeliveryOnlyRaw ?? ""),
   });
 }
 
@@ -752,7 +760,57 @@ router.post("/checkout/pix", async (req, res) => {
       try { await incrementCouponUse(normalizedCouponCode, tenantId); } catch { /* non-fatal */ }
     }
 
-    const payableAmount = Math.max(0, amount - storeCreditUsed - affiliateCreditUsed);
+    let payableAmount = Math.max(0, amount - storeCreditUsed - affiliateCreditUsed);
+
+    // ── Motoboy: Pix só da entrega (ligado no admin) ─────────────────────
+    // O Pix cobra a taxa do motoboy; o resto fica para pagar quando o
+    // motoboy chega. O total do pedido passa a ser o valor do Pix (como a
+    // carteira já faz) e o saldo fica em amount_due_on_delivery. Motoboy
+    // grátis ou carrinho que não passa da taxa: o Pix cobra tudo.
+    let amountDueOnDelivery = 0;
+    if (payableAmount > 0 && isMotoboyShippingType(shippingType)) {
+      const splitEnabled = parseMotoboyPixDeliveryOnly(await getSettingValue(MOTOBOY_PIX_DELIVERY_ONLY_KEY, tenantId));
+      const split = splitMotoboyPixPayment({
+        enabled: splitEnabled,
+        isMotoboy: true,
+        shippingCost: computedShippingCost,
+        payable: payableAmount,
+      });
+      if (split) {
+        const splitResult = await db
+          .update(ordersTable)
+          .set({
+            total: String(split.pixAmount),
+            amountDueOnDelivery: String(split.dueOnDelivery),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(ordersTable.id, orderId), eq(ordersTable.tenantId, tenantId), eq(ordersTable.status, "pending")));
+        // Só cobra a taxa se o pedido foi mesmo gravado assim; senão o Pix
+        // cobra o pedido inteiro, como antes.
+        const splitApplied = updatedRowCount(splitResult) === 1;
+        if (splitApplied) {
+          payableAmount = split.pixAmount;
+          amountDueOnDelivery = split.dueOnDelivery;
+        } else {
+          console.warn(`[CHECKOUT/PIX:${requestId}] Motoboy split not applied for order ${orderId}`);
+        }
+      }
+      if (split && amountDueOnDelivery > 0) {
+        await addOrderEvent({
+          orderId,
+          tenantId,
+          action: "motoboy_pix_split",
+          actorType: "system",
+          actorUsername: "Checkout",
+          payload: {
+            summary: `Pix de ${brl(split.pixAmount)} (entrega) · ${brl(split.dueOnDelivery)} na entrega`,
+            pixAmount: split.pixAmount,
+            amountDueOnDelivery: split.dueOnDelivery,
+          },
+        });
+      }
+    }
+
     if (payableAmount <= 0) {
       await syncSellerWeeklyCommission(orderId);
       await ensureOrderCommission(orderId);
@@ -844,6 +902,7 @@ router.post("/checkout/pix", async (req, res) => {
         affiliateCreditUsed,
         storeCreditUsed,
         remainingToPay: chargedAmount,
+        amountDueOnDelivery: amountDueOnDelivery > 0 ? amountDueOnDelivery : null,
         pixAmount: chargedAmount,
         pixUniqueCents: issued.uniqueCents,
         pixCode: issued.pixCode,
@@ -942,6 +1001,7 @@ router.post("/checkout/pix", async (req, res) => {
       affiliateCreditUsed,
       storeCreditUsed,
       remainingToPay: payableAmount,
+      amountDueOnDelivery: amountDueOnDelivery > 0 ? amountDueOnDelivery : null,
       pixCode:       gatewayData.pix?.code   || "",
       pixBase64:     gatewayData.pix?.base64 || "",
       pixImage:      gatewayData.pix?.image  || "",
