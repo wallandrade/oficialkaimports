@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { db, ordersTable, sellerCommissionPaymentsTable, sellersTable } from "@workspace/db";
 import { isReshipmentChildOrder } from "./product-sold-qty";
+import { orderSaleValue } from "./motoboy-pix-split";
 import {
   commissionAmountFromRate,
   formatWeekLabel,
@@ -35,6 +36,7 @@ type WeekOrderRow = {
   sellerCode: string | null;
   clientName: string;
   total: string;
+  amountDueOnDelivery: string | null;
   status: string;
   paidAt: Date | null;
   observation: string | null;
@@ -140,6 +142,7 @@ async function loadWeekOrders(
       sellerCode: ordersTable.sellerCode,
       clientName: ordersTable.clientName,
       total: ordersTable.total,
+      amountDueOnDelivery: ordersTable.amountDueOnDelivery,
       status: ordersTable.status,
       paidAt: ordersTable.paidAt,
       observation: ordersTable.observation,
@@ -169,7 +172,8 @@ function toQuoteOrders(rows: WeekOrderRow[], paidBatchIds: Set<string>): WeeklyC
     const locked = Boolean(row.sellerCommissionPaidAt) || paidBatchIds.has(String(row.sellerCommissionBatchId || ""));
     return {
       id: row.id,
-      total: Number(row.total || 0),
+      // Motoboy com Pix só da entrega: comissão sobre o pedido inteiro.
+      total: orderSaleValue(row),
       status: row.status,
       sellerCode: row.sellerCode,
       observation: row.observation,
@@ -224,7 +228,7 @@ export async function recalculateSellerWeek(
   if (openBatch) {
     const mutableRows = rows.filter((row) => mutable.has(row.id));
     const totalAmount = roundMoney(mutableRows.reduce(
-      (sum, row) => sum + commissionAmountFromRate(Number(row.total || 0), quote.rate),
+      (sum, row) => sum + commissionAmountFromRate(orderSaleValue(row), quote.rate),
       0,
     ));
     const nextIds = mutableRows.map((row) => row.id);
@@ -458,7 +462,7 @@ export async function createWeeklyTierCommissionBatch(input: {
             return {
               id: row.id,
               clientName: row.clientName,
-              total: roundMoney(Number(row.total || 0)),
+              total: roundMoney(orderSaleValue(row)),
               sellerCommissionRateSnapshot: quote.rate,
               commissionAmount: line?.commission || 0,
             };

@@ -11,6 +11,7 @@ import {
 import { AdminFlashOffersPanel } from "@/components/admin/AdminFlashOffersPanel";
 import { SellerWeeklyGoalCard, type SellerWeeklyGoal } from "@/components/admin/SellerWeeklyGoalCard";
 import { initialOverviewSellerFilter, weeklyGoalQuery } from "@/lib/admin-overview-seller";
+import { MOTOBOY_PIX_DELIVERY_ONLY_KEY, parseMotoboyPixDeliveryOnly } from "@/lib/motoboy-pix-split";
 import { WhatsappN8nSettings } from "@/components/admin/WhatsappN8nSettings";
 import { ShopeeRouteBadge, ShopeeRouteOrderControls, ShopeeRouteSettingsCard } from "@/components/admin/ShopeeRouteAdmin";
 import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
@@ -91,11 +92,15 @@ function dashboardSaleAmount(order: {
   parentOrderId?: string | null;
   total?: number | string | null;
   reshipmentCoveredAmount?: number | string | null;
+  amountDueOnDelivery?: number | string | null;
 }): number {
   const total = Number(order.total ?? 0);
   const safeTotal = Number.isFinite(total) ? total : 0;
   if (!isDashboardReshipmentChild(order)) {
-    return Math.round(safeTotal * 100) / 100;
+    // Motoboy com Pix só da entrega: o saldo pago na chegada também é venda.
+    const due = Number(order.amountDueOnDelivery ?? 0);
+    const safeDue = Number.isFinite(due) && due > 0 ? due : 0;
+    return Math.round((safeTotal + safeDue) * 100) / 100;
   }
   if (order.reshipmentCoveredAmount == null || order.reshipmentCoveredAmount === "") return 0;
   const covered = Number(order.reshipmentCoveredAmount);
@@ -16960,7 +16965,11 @@ function OrdersPanel({
             ? { hasStock: true, message: "", missingItems: [] as string[] }
             : verifyOrderStock(order.id, selectedExitPool);
           const orderProducts = getOrderProducts(order.products);
-          const grossAmount = Number(order.cardTotalActual ?? order.total) || 0;
+          // Motoboy com Pix só da entrega: o total é o Pix; o resto o cliente paga na chegada.
+          const dueOnDeliveryRaw = Number((order as { amountDueOnDelivery?: number | string | null }).amountDueOnDelivery ?? 0);
+          const dueOnDelivery = Number.isFinite(dueOnDeliveryRaw) && dueOnDeliveryRaw >= 0.01 ? dueOnDeliveryRaw : 0;
+          const chargedAmount = Number(order.cardTotalActual ?? order.total) || 0;
+          const grossAmount = chargedAmount + dueOnDelivery;
           const orderProductsCost = orderProducts.reduce((sum, item) => {
             const qty = Number(item.quantity) || 0;
             const unitCost = resolveOrderItemUnitCost(item, productCostById);
@@ -16969,10 +16978,10 @@ function OrdersPanel({
           const commissionRate = getCommissionRate(order.sellerCode, order.sellerCommissionRateSnapshot);
           const commissionAmount = grossAmount * (commissionRate / 100);
           const isWhatsAppPix = order.paymentMethod === "whatsapp_pix";
-          const gatewayFeeRaw = grossAmount * (gatewayFeePercent / 100) + gatewayFeeFixed;
+          const gatewayFeeRaw = chargedAmount * (gatewayFeePercent / 100) + gatewayFeeFixed;
           const gatewayFee = isWhatsAppPix
             ? 0
-            : (grossAmount > 0 ? Math.max(gatewayFeeRaw, gatewayFeeMin) : 0);
+            : (chargedAmount > 0 ? Math.max(gatewayFeeRaw, gatewayFeeMin) : 0);
           const isSupportTicketReshipmentChild = String(order?.observation || "").toUpperCase().includes("REENVIO DO PEDIDO")
             || Boolean(String((order as { parentOrderId?: string | null })?.parentOrderId || "").trim());
           const estimatedProfit = grossAmount - orderProductsCost - commissionAmount - gatewayFee;
@@ -17299,6 +17308,14 @@ function OrdersPanel({
                   <p className="text-2xl font-bold text-primary">
                     {formatCurrency(isSupportTicketReshipmentChild ? 0 : order.total)}
                   </p>
+                  {dueOnDelivery > 0 && !isSupportTicketReshipmentChild && (
+                    <p
+                      className="text-xs font-bold mt-1 text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 inline-block"
+                      title="Motoboy: o Pix cobrou só a entrega. O cliente paga este valor quando o motoboy chegar."
+                    >
+                      + {formatCurrency(dueOnDelivery)} na entrega
+                    </p>
+                  )}
                   <p
                     className={`text-xs font-semibold mt-1 ${isSupportTicketReshipmentChild || estimatedProfit >= 0 ? "text-emerald-700" : "text-red-600"}`}
                     title={isSupportTicketReshipmentChild
@@ -17323,6 +17340,11 @@ function OrdersPanel({
                         {formatMotoboyHomePeriod(motoboySchedule.motoboyDeliveryTime, motoboySchedule.motoboyDeliveryDurationHours) || `às ${motoboySchedule.motoboyDeliveryTime}`}
                       </p>
                       <p className={`text-xs ${enviados[order.id] ? "text-slate-600" : "text-emerald-800"}`}>{MOTOBOY_HOME_REMINDER}</p>
+                      {dueOnDelivery > 0 && (
+                        <p className="mt-1 text-sm font-bold text-amber-800">
+                          Cobrar na entrega: {formatCurrency(dueOnDelivery)} (o Pix pagou só a entrega)
+                        </p>
+                      )}
                     </div>
                   </div>
                   <span className="text-xs font-medium text-muted-foreground">
@@ -24250,7 +24272,7 @@ function FretePanel({
       </div>
       <div className="bg-white rounded-2xl shadow-sm border border-border p-6 space-y-4">
         <h3 className="font-semibold text-base">Frete grátis Motoboy</h3>
-        <p className="text-sm text-muted-foreground">Limiar só para Motoboy. Em branco = desativado. Não usa o mínimo dos Correios.</p>
+        <p className="text-sm text-muted-foreground">Limiar só para Motoboy. Em branco = desativado. Não usa o mínimo dos Correios. Com "Motoboy: Pix só da entrega" ligado, não vale.</p>
         <div className="flex gap-2">
           <input
             type="number"
@@ -24282,6 +24304,27 @@ function FretePanel({
             {settingsLoading["checkout_free_shipping_min_motoboy"] ? <Loader2 className="w-4 h-4 animate-spin" /> : "Salvar"}
           </Button>
         </div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-sm border border-border p-6">
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <h3 className="font-semibold text-base">Motoboy: Pix só da entrega</h3>
+            <p className="text-sm text-muted-foreground">
+              Ligado: quando o cliente escolhe Motoboy, o QR Pix cobra só a taxa do motoboy e o restante do pedido fica para
+              pagar quando o motoboy chegar. O pedido mostra "+ R$ … na entrega" e o Motoboy aparece com "Cobrar na entrega".
+              Ligado, o motoboy nunca sai grátis: o "Frete grátis Motoboy" acima deixa de valer. Desligado: o Pix cobra o
+              pedido inteiro, como antes. Cartão e WhatsApp não mudam.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={parseMotoboyPixDeliveryOnly(settings[MOTOBOY_PIX_DELIVERY_ONLY_KEY])}
+            onChange={(event) => onSaveSetting(MOTOBOY_PIX_DELIVERY_ONLY_KEY, event.target.checked ? "1" : "0")}
+            disabled={!!settingsLoading[MOTOBOY_PIX_DELIVERY_ONLY_KEY]}
+            className="w-4 h-4 shrink-0"
+          />
+        </label>
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-border p-6 space-y-4">

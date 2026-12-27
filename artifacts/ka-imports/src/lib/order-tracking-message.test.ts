@@ -34,3 +34,9 @@ test("código do vendedor sem marcação do WhatsApp", () => {
   assert.match(msg, /\*Vendedor:\* bia x\n/);
   assert.match(buildTrackingMessage({ ...base, sellerCode: "   " }, brl), /Total Pago: R\$ 99,29\*\n\nQuero/);
 });
+
+test("motoboy com Pix só da entrega: mostra o saldo da chegada", () => {
+  const msg = buildTrackingMessage({ ...base, shippingType: "Motoboy Centro", shippingCost: 15, total: 14.71, amountDueOnDelivery: 200.9 }, brl);
+  assert.match(msg, /\*Total Pago: R\$ 14,71\*\n  \*A pagar na entrega \(motoboy\): R\$ 200,90\*/);
+  assert.doesNotMatch(buildTrackingMessage(base, brl), /A pagar na entrega/);
+});

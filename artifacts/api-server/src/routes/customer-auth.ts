@@ -598,8 +598,9 @@ router.get("/admin/customers/recurring", requireAdminAuth, async (req, res) => {
         firstOrderAt: sql<Date>`min(${ordersTable.createdAt})`.as("first_order_at"),
         lastOrderAt: sql<Date>`max(${ordersTable.createdAt})`.as("last_order_at"),
         orderCount: sql<number>`count(*)`.as("order_count"),
-        totalSpent: sql<string>`coalesce(sum(cast(${ordersTable.total} as decimal(12,2))), 0)`.as("total_spent"),
-        averageTicket: sql<string>`coalesce(avg(cast(${ordersTable.total} as decimal(12,2))), 0)`.as("average_ticket"),
+        // Motoboy com Pix só da entrega: soma o saldo pago na chegada.
+        totalSpent: sql<string>`coalesce(sum(cast(${ordersTable.total} as decimal(12,2)) + coalesce(${ordersTable.amountDueOnDelivery}, 0)), 0)`.as("total_spent"),
+        averageTicket: sql<string>`coalesce(avg(cast(${ordersTable.total} as decimal(12,2)) + coalesce(${ordersTable.amountDueOnDelivery}, 0)), 0)`.as("average_ticket"),
       })
       .from(ordersTable)
       .where(

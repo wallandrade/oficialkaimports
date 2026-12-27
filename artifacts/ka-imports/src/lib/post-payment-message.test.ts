@@ -104,3 +104,9 @@ test("nome vazio vira Cliente, sem item vira 1x Produto, prazo vazio vira 48 e l
   assert.match(text, /\*\*48 horas úteis\*\*/);
   assert.match(text, /\*\*Compra sem seguro\*\*/);
 });
+
+test("cópia do pós-pagamento no admin mostra o saldo do motoboy", () => {
+  const msg = orderToPostPaymentText({ clientName: "Ana", orderNumber: 7, amountDueOnDelivery: 200.9 });
+  assert.match(msg, /falta pagar \*\*R\$ 200,90\*\*/);
+  assert.doesNotMatch(orderToPostPaymentText({ clientName: "Ana", orderNumber: 7 }), /Pagamento na entrega/);
+});

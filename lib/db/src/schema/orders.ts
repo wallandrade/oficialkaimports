@@ -41,6 +41,8 @@ export const ordersTable = mysqlTable("orders", {
   parentOrderId: varchar("parent_order_id", { length: 255 }),
   reshipmentCoveredAmount: decimal("reshipment_covered_amount", { precision: 10, scale: 2 }),
   storeCreditUsed: decimal("store_credit_used", { precision: 10, scale: 2 }),
+  /** Motoboy com Pix só da entrega: saldo que o cliente paga quando o motoboy chega. */
+  amountDueOnDelivery: decimal("amount_due_on_delivery", { precision: 10, scale: 2 }),
   subtotal: decimal("subtotal", { precision: 10, scale: 2 }).notNull(),
   shippingCost: decimal("shipping_cost", { precision: 10, scale: 2 }).notNull(),
   insuranceAmount: decimal("insurance_amount", { precision: 10, scale: 2 }).notNull(),

@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { orderDueOnDelivery } from "./motoboy-pix-split";
 import {
   db,
   filialPurchaseRequestAuditsTable,
@@ -124,6 +125,7 @@ export async function enqueueFilialOrderPurchaseRequest(orderId: string): Promis
       tenantId: ordersTable.tenantId,
       status: ordersTable.status,
       total: ordersTable.total,
+      amountDueOnDelivery: ordersTable.amountDueOnDelivery,
       paidAmount: ordersTable.paidAmount,
       clientName: ordersTable.clientName,
       products: ordersTable.products,
@@ -158,7 +160,8 @@ export async function enqueueFilialOrderPurchaseRequest(orderId: string): Promis
     return { enqueued: false, reason: "empty_items" };
   }
 
-  const orderTotal = round2(Number(order.paidAmount || order.total || 0));
+  // Motoboy com Pix só da entrega: o saldo pago na chegada também é da venda.
+  const orderTotal = round2(Number(order.paidAmount || order.total || 0) + orderDueOnDelivery(order));
   const repasseTotal = round2(itemsSnapshot.reduce((sum, item) => sum + (item.repasseUnitCost * item.quantity), 0));
   const requestId = randomId("fpr");
 

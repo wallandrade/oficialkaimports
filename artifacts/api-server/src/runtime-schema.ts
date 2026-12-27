@@ -379,6 +379,8 @@ async function ensureOrdersColumns(databaseName: string): Promise<void> {
     { name: "parent_order_id", sql: "ALTER TABLE orders ADD COLUMN parent_order_id VARCHAR(255) NULL" },
     { name: "reshipment_covered_amount", sql: "ALTER TABLE orders ADD COLUMN reshipment_covered_amount DECIMAL(10,2) NULL" },
     { name: "store_credit_used", sql: "ALTER TABLE orders ADD COLUMN store_credit_used DECIMAL(10,2) NULL" },
+    // Motoboy com Pix só da entrega: saldo pago quando o motoboy chega.
+    { name: "amount_due_on_delivery", sql: "ALTER TABLE orders ADD COLUMN amount_due_on_delivery DECIMAL(10,2) NULL" },
     { name: "observation_visible_to_customer", sql: "ALTER TABLE orders ADD COLUMN observation_visible_to_customer TINYINT(1) NOT NULL DEFAULT 0" },
     { name: "paid_whatsapp_sent_at", sql: "ALTER TABLE orders ADD COLUMN paid_whatsapp_sent_at TIMESTAMP NULL" },
     { name: "filmagem_whatsapp_sent_at", sql: "ALTER TABLE orders ADD COLUMN filmagem_whatsapp_sent_at TIMESTAMP NULL" },

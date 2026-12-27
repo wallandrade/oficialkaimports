@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { orderSaleValue } from "../lib/motoboy-pix-split";
 import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { db, ordersTable, sellerCommissionPaymentsTable, sellersTable } from "@workspace/db";
 import { getAdminScope, requireAdminAuth } from "./admin-auth";
@@ -22,6 +23,7 @@ type CommissionOrderRow = {
   sellerCode: string | null;
   clientName: string;
   total: string;
+  amountDueOnDelivery?: string | null;
   status: string;
   createdAt: Date | string;
   sellerCommissionRateSnapshot: string | number | null;
@@ -90,7 +92,8 @@ function normalizeSellerCode(value: string | null | undefined): string {
 }
 
 function calcCommission(order: CommissionOrderRow, sellerRateMap: Map<string, number>): number {
-  const total = Number(order.total || 0);
+  // Motoboy com Pix só da entrega: comissão sobre o pedido inteiro.
+  const total = orderSaleValue(order);
   const normalizedSeller = normalizeSellerCode(order.sellerCode);
   let rate = 0;
 
@@ -196,6 +199,7 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
         sellerCode: ordersTable.sellerCode,
         clientName: ordersTable.clientName,
         total: ordersTable.total,
+        amountDueOnDelivery: ordersTable.amountDueOnDelivery,
         status: ordersTable.status,
         createdAt: ordersTable.createdAt,
         sellerCommissionRateSnapshot: ordersTable.sellerCommissionRateSnapshot,
@@ -241,7 +245,7 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
         id: row.id,
         sellerCode: row.sellerCode ?? null,
         clientName: row.clientName,
-        total: Number(row.total || 0),
+        total: orderSaleValue(row),
         status: row.status,
         createdAt: toIso(row.createdAt),
         sellerCommissionRateSnapshot: Number(row.sellerCommissionRateSnapshot || 0),
@@ -257,6 +261,7 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
           id: ordersTable.id,
           clientName: ordersTable.clientName,
           total: ordersTable.total,
+          amountDueOnDelivery: ordersTable.amountDueOnDelivery,
           sellerCommissionRateSnapshot: ordersTable.sellerCommissionRateSnapshot,
           sellerCode: ordersTable.sellerCode,
         })
@@ -269,7 +274,7 @@ router.get("/admin/seller-commission-payments", requireAdminAuth, async (req, re
       const orderIds = parseOrderIds(batch.orderIds);
       const orders = orderIds.map((id) => {
         const row = batchOrderMap.get(id);
-        const total = Number(row?.total || 0);
+        const total = row ? orderSaleValue(row) : 0;
         const rate = Number(row?.sellerCommissionRateSnapshot || 0);
         return {
           id,
@@ -391,6 +396,7 @@ router.post("/admin/seller-commission-payments", requireAdminAuth, async (req, r
         sellerCode: ordersTable.sellerCode,
         clientName: ordersTable.clientName,
         total: ordersTable.total,
+        amountDueOnDelivery: ordersTable.amountDueOnDelivery,
         status: ordersTable.status,
         createdAt: ordersTable.createdAt,
         sellerCommissionRateSnapshot: ordersTable.sellerCommissionRateSnapshot,
@@ -419,7 +425,7 @@ router.post("/admin/seller-commission-payments", requireAdminAuth, async (req, r
         id: row.id,
         sellerCode: row.sellerCode ?? null,
         clientName: row.clientName,
-        total: Number(row.total || 0),
+        total: orderSaleValue(row),
         status: row.status,
         createdAt: toIso(row.createdAt),
         sellerCommissionRateSnapshot: Number(row.sellerCommissionRateSnapshot || 0),
@@ -573,6 +579,7 @@ router.get("/admin/seller-weekly-goal", requireAdminAuth, async (req, res) => {
         id: ordersTable.id,
         sellerCode: ordersTable.sellerCode,
         total: ordersTable.total,
+        amountDueOnDelivery: ordersTable.amountDueOnDelivery,
         status: ordersTable.status,
         observation: ordersTable.observation,
         parentOrderId: ordersTable.parentOrderId,
@@ -598,7 +605,7 @@ router.get("/admin/seller-weekly-goal", requireAdminAuth, async (req, res) => {
     const paidBatchIds = new Set(paidBatches.filter((batch) => batch.status === "paid").map((batch) => batch.id));
     const quote = quoteWeeklyCommission(rows.map((row) => ({
       id: row.id,
-      total: Number(row.total || 0),
+      total: orderSaleValue(row),
       status: row.status,
       sellerCode: row.sellerCode,
       observation: row.observation,

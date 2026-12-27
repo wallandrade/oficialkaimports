@@ -68,6 +68,36 @@ function walletLedgerId(input: {
     .digest("hex");
 }
 
+/**
+ * Crédito na carteira dentro de uma transação já aberta (mesma linha que o
+ * creditWallet grava, sem chave de idempotência). Serve para gravar o
+ * crédito junto com a mudança do pedido: ou os dois entram, ou nenhum.
+ */
+export async function creditWalletInTx(
+  tx: { insert: typeof db.insert },
+  input: {
+    tenantId: string;
+    userId: string;
+    amount: number;
+    type: WalletLedgerType;
+    orderId?: string | null;
+    note?: string | null;
+  },
+): Promise<number> {
+  const amount = roundMoney(input.amount);
+  if (!(amount > 0) || !input.userId) return 0;
+  await tx.insert(customerWalletLedgerTable).values({
+    id: crypto.randomBytes(8).toString("hex"),
+    tenantId: input.tenantId,
+    userId: input.userId,
+    orderId: input.orderId || null,
+    type: input.type,
+    amount: String(amount),
+    note: input.note || null,
+  });
+  return amount;
+}
+
 export async function creditWallet(input: {
   tenantId: string;
   userId: string;
