@@ -19,6 +19,7 @@ import {
   parseCustomSchedule,
   parseGroupChats,
   parseProductIds,
+  visibleCustomPosts,
   zapiMainCredentials,
   type ScheduleInput,
   type ScheduleMode,
@@ -106,11 +107,11 @@ async function snapshot() {
       isSoldOut: Boolean(row.isSoldOut),
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-  const postRows = await db
+  const allPostRows = await db
     .select()
     .from(whatsappGroupCustomPostsTable)
-    .orderBy(desc(whatsappGroupCustomPostsTable.createdAt))
-    .limit(30);
+    .orderBy(desc(whatsappGroupCustomPostsTable.createdAt));
+  const postRows = visibleCustomPosts(allPostRows, previousSchedule, new Date());
 
   return {
     campaignEnabled: enabledRaw.trim() === "1",

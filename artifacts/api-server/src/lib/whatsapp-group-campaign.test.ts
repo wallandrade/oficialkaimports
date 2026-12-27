@@ -15,6 +15,7 @@ import {
   saoPauloClock,
   scheduleIsOpen,
   spLocalToUtc,
+  visibleCustomPosts,
   zapiMainCredentials,
   type ScheduleInput,
 } from "./whatsapp-group-campaign";
@@ -188,4 +189,22 @@ test("todo dia grava um envio por grupo por dia", () => {
   const tomorrow = customSendKey("abc", "daily", "120363000000000000-group", "2026-12-28T10:00");
   assert.notEqual(today, tomorrow);
   assert.match(today, /^c:abc:daily:2026-12-27T10:00:/);
+});
+
+test("aviso Todo dia antigo continua na lista depois de 30 avisos mais novos", () => {
+  const now = spLocalToUtc(2027, 3, 1, 12, 0);
+  const newer = Array.from({ length: 35 }, (_, index) => ({ id: `n${index}`, schedule: once("2027-01-01T10:00") }));
+  const rows = [
+    ...newer,
+    { id: "daily-old", schedule: daily("2026-12-27", "10:00") },
+    { id: "once-old", schedule: once("2026-12-01T10:00") },
+    { id: "times-open", schedule: { scheduledAt: "2027-02-20T00:00", scheduleMode: "times" as const, scheduleTimes: ["18:00"], intervalHours: null, durationDays: 30 } },
+  ];
+  const visible = visibleCustomPosts(rows, (row) => row.schedule, now).map((row) => row.id);
+  assert.equal(visible.length, 32);
+  assert.ok(visible.includes("daily-old"));
+  assert.ok(visible.includes("times-open"));
+  assert.equal(visible.includes("once-old"), false);
+  assert.equal(visible.includes("n30"), false);
+  assert.deepEqual(visible.slice(0, 30), newer.slice(0, 30).map((row) => row.id));
 });

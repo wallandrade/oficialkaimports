@@ -286,6 +286,22 @@ export function scheduleIsOpen(input: ScheduleInput, now: Date): boolean {
   return customSlots(input).some((slot) => formatSpLocal(slot) >= nowKey);
 }
 
+export const ADMIN_POST_LIST_LIMIT = 30;
+
+/**
+ * Avisos que a aba mostra: os mais novos até o limite e, além deles, todo aviso que
+ * ainda pode sair (o Todo dia sempre). Assim nenhum aviso que o job ainda manda
+ * some da lista e fica sem como editar ou apagar. `rows` vem do mais novo ao mais antigo.
+ */
+export function visibleCustomPosts<T>(
+  rows: readonly T[],
+  toSchedule: (row: T) => ScheduleInput,
+  now: Date,
+  limit = ADMIN_POST_LIST_LIMIT,
+): T[] {
+  return rows.filter((row, index) => index < limit || scheduleIsOpen(toSchedule(row), now));
+}
+
 function parseTimes(raw: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
   const times: string[] = [];
