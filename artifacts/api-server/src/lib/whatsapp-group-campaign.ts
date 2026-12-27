@@ -290,7 +290,7 @@ export const ADMIN_POST_LIST_LIMIT = 30;
 
 /**
  * Avisos que a aba mostra: os mais novos até o limite e, além deles, todo aviso que
- * ainda pode sair (o Todo dia sempre). Assim nenhum aviso que o job ainda manda
+ * ainda pode sair, inclusive o horário que ainda está passando pelos grupos (o Todo dia sempre). Assim nenhum aviso que o job ainda manda
  * some da lista e fica sem como editar ou apagar. `rows` vem do mais novo ao mais antigo.
  */
 export function visibleCustomPosts<T>(
@@ -299,7 +299,10 @@ export function visibleCustomPosts<T>(
   now: Date,
   limit = ADMIN_POST_LIST_LIMIT,
 ): T[] {
-  return rows.filter((row, index) => index < limit || scheduleIsOpen(toSchedule(row), now));
+  // O último grupo recebe até (grupos - 1) × 3 + 2 minutos depois do horário.
+  const sendSpreadMs = ((MAX_GROUPS - 1) * GROUP_OFFSET_MINUTES + GROUP_WINDOW_MINUTES) * 60 * 1000;
+  const stillSendingFrom = new Date(now.getTime() - sendSpreadMs);
+  return rows.filter((row, index) => index < limit || scheduleIsOpen(toSchedule(row), stillSendingFrom));
 }
 
 function parseTimes(raw: unknown): string[] | null {

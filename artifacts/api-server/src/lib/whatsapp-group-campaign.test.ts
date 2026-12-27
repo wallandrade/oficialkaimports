@@ -208,3 +208,14 @@ test("aviso Todo dia antigo continua na lista depois de 30 avisos mais novos", (
   assert.equal(visible.includes("n30"), false);
   assert.deepEqual(visible.slice(0, 30), newer.slice(0, 30).map((row) => row.id));
 });
+
+test("aviso antigo continua na lista enquanto o último grupo ainda vai receber", () => {
+  const slot = spLocalToUtc(2027, 3, 1, 10, 0);
+  const newer = Array.from({ length: 30 }, (_, index) => ({ id: `n${index}`, schedule: once("2027-01-01T10:00") }));
+  const rows = [...newer, { id: "once-sending", schedule: once("2027-03-01T10:00") }];
+  const during = visibleCustomPosts(rows, (row) => row.schedule, new Date(slot.getTime() + 16 * 60_000)).map((row) => row.id);
+  assert.ok(during.includes("once-sending"));
+  assert.equal(groupWindowContains(new Date(slot.getTime() + 16 * 60_000), slot, 5), true);
+  const after = visibleCustomPosts(rows, (row) => row.schedule, new Date(slot.getTime() + 18 * 60_000)).map((row) => row.id);
+  assert.equal(after.includes("once-sending"), false);
+});
