@@ -57,14 +57,14 @@ function VariantHero({ images, singleSrc, alt, compact = false }: { images: stri
       <img
         src={images[0] || singleSrc}
         alt={alt}
-        className={compact ? "max-h-full max-w-full object-contain" : "w-full h-full object-cover aspect-square"}
+        className={compact ? "absolute inset-0 h-full w-full object-contain" : "block w-full aspect-square object-contain"}
       />
     );
   }
   const rows = Math.ceil(images.length / 2);
   return (
     <div
-      className={compact ? "grid h-full w-full" : "grid w-full aspect-square"}
+      className={compact ? "absolute inset-0 grid h-full w-full" : "grid w-full aspect-square"}
       style={{ gridTemplateColumns: "1fr 1fr", gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}
     >
       {images.map((src, index) => {
@@ -74,7 +74,7 @@ function VariantHero({ images, singleSrc, alt, compact = false }: { images: stri
             key={`${src}-${index}`}
             src={src}
             alt=""
-            className={`h-full w-full min-h-0 ${compact ? "object-contain" : "object-cover"} ${span ? "col-span-2" : ""}`}
+            className={`h-full w-full min-h-0 object-contain ${span ? "col-span-2" : ""}`}
           />
         );
       })}
@@ -442,7 +442,7 @@ export default function ProductDetail() {
           </div>
         ) : (
           <div className={isPharma ? "mx-auto grid w-full max-w-lg grid-cols-1 items-start gap-5 md:max-w-none md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:gap-10" : "grid lg:grid-cols-2 gap-8 items-start"}>
-            <div className={isPharma ? "flex h-44 items-center justify-center overflow-hidden rounded-3xl bg-white md:sticky md:top-24 md:aspect-square md:h-auto" : "rounded-3xl border border-border/60 overflow-hidden bg-muted/20 shadow-sm"}>
+            <div className={isPharma ? "relative h-64 overflow-hidden rounded-3xl bg-white md:sticky md:top-24 md:aspect-square md:h-auto" : "rounded-3xl border border-border/60 overflow-hidden bg-white shadow-sm"}>
               <VariantHero images={galleryImages} singleSrc={singleImage} alt={product.name} compact={isPharma} />
             </div>
 
