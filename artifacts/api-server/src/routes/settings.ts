@@ -56,6 +56,7 @@ import {
   SITE_RELEASE_MESSAGE_KEY,
 } from "../lib/site-release";
 import { mergeTenantSettingRows } from "../lib/tenant-settings-rows";
+import { parseStoreCategoryGroups, STORE_CATEGORY_GROUPS_KEY } from "../lib/store-category-groups";
 
 const router: IRouter = Router();
 
@@ -76,6 +77,8 @@ const PUBLIC_KEYS  = [
   "promo_countdown_enabled", "promo_countdown_datetime", "promo_countdown_text",
   "store_primary_color",
   "store_theme_preset",
+  // Grupos do menu Categorias (tema Farmácia Compacta)
+  STORE_CATEGORY_GROUPS_KEY,
 ];
 const ALLOWED_KEYS = [
   ...PUBLIC_KEYS,
@@ -400,6 +403,22 @@ router.put("/admin/settings/:key", requireAdminAuth, async (req, res) => {
       && isMaskedGatewaySecret(value)
     ) {
       res.json({ ok: true, unchanged: true });
+      return;
+    }
+    if (key === STORE_CATEGORY_GROUPS_KEY) {
+      const parsed = parseStoreCategoryGroups(value);
+      if (!parsed.ok) {
+        res.status(400).json({ error: "INVALID_INPUT", message: parsed.message });
+        return;
+      }
+      if (parsed.groups.length === 0) {
+        await deleteTenantSetting(tenantId, key);
+        res.json({ ok: true });
+        return;
+      }
+      const stored = JSON.stringify(parsed.groups);
+      await upsertTenantSetting(tenantId, key, stored);
+      res.json({ ok: true, value: stored });
       return;
     }
     if (key === SHOPEE_ROUTE_PRODUCT_URL_KEY || key === SHOPEE_ROUTE_MESSAGE_KEY) {

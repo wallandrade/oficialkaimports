@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Calculator, ChevronDown, ChevronRight, Menu, MessageCircle, ShoppingBag, UserCircle2, X } from "lucide-react";
 import { KIT_CATEGORY_LABEL, isKitCategoryKey, pharmaCategorySelected } from "@/lib/pharma-home-showcases";
 import { StoreWordmark } from "@/components/layout/StoreWordmark";
+import { buildCategoryMenu, parseCategoryGroups } from "@/lib/category-menu";
 
 export function PharmaStoreChrome({
   siteName,
@@ -18,6 +19,7 @@ export function PharmaStoreChrome({
   onOpenMenu,
   onOpenSupport,
   categories,
+  categoryGroupsRaw,
   activeCategory,
   onSelectCategory,
 }: {
@@ -34,6 +36,8 @@ export function PharmaStoreChrome({
   onOpenMenu: () => void;
   onOpenSupport: () => void;
   categories: string[];
+  /** Grupos salvos no admin (store_category_groups). Vazio = lista simples. */
+  categoryGroupsRaw?: string;
   activeCategory: string;
   onSelectCategory: (category: string) => void;
 }) {
@@ -51,6 +55,13 @@ export function PharmaStoreChrome({
   const kitSelected = hasKit && pharmaCategorySelected(KIT_CATEGORY_LABEL, activeCategory);
   // O Kit já tem botão próprio ao lado de Categorias; não repete nas outras listas.
   const listCategories = categories.filter((category) => !isKitCategoryKey(category));
+  const categorySections = useMemo(
+    () => buildCategoryMenu(
+      parseCategoryGroups(categoryGroupsRaw),
+      categories.filter((category) => !isKitCategoryKey(category)),
+    ),
+    [categoryGroupsRaw, categories],
+  );
 
   function measureMenu(): boolean {
     const rect = categoriesButtonRef.current?.getBoundingClientRect();
@@ -323,11 +334,15 @@ export function PharmaStoreChrome({
                 </Link>
               )}
             </div>
-            {listCategories.length > 0 && (
-              <>
-                <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-neutral-400">Produtos</p>
-                <div className="divide-y divide-neutral-100">
-                  {listCategories.map((category) => {
+            {categorySections.map((section, sectionIndex) => (
+              <div key={`${sectionIndex}-${section.title ?? ""}`} className="mt-2 first:mt-0">
+                {section.title ? (
+                  <p className="rounded-lg bg-neutral-100 px-2.5 py-2 text-sm font-bold text-neutral-900">{section.title}</p>
+                ) : (
+                  <p className="px-1 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wide text-neutral-400">Produtos</p>
+                )}
+                <div className={`divide-y divide-neutral-100 ${section.title ? "pl-2.5" : ""}`}>
+                  {section.categories.map((category) => {
                     const selected = pharmaCategorySelected(category, activeCategory);
                     return (
                       <button
@@ -342,8 +357,8 @@ export function PharmaStoreChrome({
                     );
                   })}
                 </div>
-              </>
-            )}
+              </div>
+            ))}
           </div>
         )}
       </div>
