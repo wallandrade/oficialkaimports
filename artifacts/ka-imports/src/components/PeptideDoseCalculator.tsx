@@ -8,6 +8,7 @@ import {
   formatFraction,
   int,
   roundScaled,
+  shouldShowNearestMark,
   SYRINGES,
   type AmountUnit,
   type DoseResult,
@@ -157,7 +158,6 @@ export default function PeptideDoseCalculator() {
       int(MARK_WARN_PERCENT),
     ) > 0;
   const unitsText = result ? formatFraction(result.units, 2) : "";
-  const markIsExact = result ? result.markDiffPercent.num === 0n : false;
 
   return (
     <div className="mx-auto max-w-xl">
@@ -284,7 +284,7 @@ export default function PeptideDoseCalculator() {
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>A dose dá menos de 1 unidade, o que é difícil de medir na seringa com precisão.</span>
               </div>
-            ) : !markIsExact ? (
+            ) : shouldShowNearestMark(result) ? (
               <div className={`rounded-xl border px-3 py-2 text-sm ${markWarn ? "border-amber-200 bg-amber-50 text-amber-900" : "border-border bg-white text-foreground"}`}>
                 <p>
                   Na marca inteira mais próxima, <strong>{result.nearestMark.toString()} unidades</strong>, sai{" "}

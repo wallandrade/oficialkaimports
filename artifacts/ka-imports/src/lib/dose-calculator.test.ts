@@ -6,6 +6,7 @@ import {
   frac,
   isAmbiguousDot,
   parseAmount,
+  shouldShowNearestMark,
   type DoseInput,
   type DoseResult,
 } from "./dose-calculator";
@@ -200,4 +201,38 @@ test("unidades que aparecem como 50 cabem na seringa de 50", () => {
   assert.equal(f(over.units, 2), "50,01");
   assert.equal(over.fitsSyringe, false);
   assert.equal(over.biggerSyringe, 100);
+});
+
+test("dose que passa da seringa não mostra marca além do limite", () => {
+  // 10 mg, 3 mL, 1,7 mg = 51 un exatas: na de 50 não cabe e não mostra "marca 51".
+  const over = run({ vial: "10", diluentMl: "3", dose: "1,7", syringeUnits: 50 });
+  assert.equal(over.fitsSyringe, false);
+  assert.equal(shouldShowNearestMark(over), false);
+  // 15 mg, 3 mL, 2,505 mg = 50,1 un: aparece "50,10", não cabe na de 50, sem marca.
+  const justOver = run({ vial: "15", diluentMl: "3", dose: "2,505", syringeUnits: 50 });
+  assert.equal(f(justOver.units, 2), "50,1");
+  assert.equal(justOver.fitsSyringe, false);
+  assert.equal(shouldShowNearestMark(justOver), false);
+  // Na de 100 a mesma dose cabe e a marca 50 aparece.
+  const fits = run({ vial: "15", diluentMl: "3", dose: "2,505", syringeUnits: 100 });
+  assert.equal(fits.nearestMark, 50n);
+  assert.equal(shouldShowNearestMark(fits), true);
+});
+
+test("0,995 un aparece como 1 e não leva o aviso de menos de 1 unidade", () => {
+  // 10 mg em 1 mL: 0,0995 mg = 0,995 un.
+  const r = run({ vial: "10", diluentMl: "1", dose: "0,0995", syringeUnits: 30 });
+  assert.equal(f(r.units, 2), "1");
+  assert.equal(r.belowOneUnit, false);
+  // 0,0994 mg = 0,994 un aparece como 0,99 e leva o aviso.
+  const below = run({ vial: "10", diluentMl: "1", dose: "0,0994", syringeUnits: 30 });
+  assert.equal(f(below.units, 2), "0,99");
+  assert.equal(below.belowOneUnit, true);
+  assert.equal(shouldShowNearestMark(below), false);
+});
+
+test("dose exata numa marca não mostra a caixa da marca", () => {
+  const r = run({ vial: "10", diluentMl: "3", dose: "1,7", syringeUnits: 100 });
+  assert.equal(f(r.units, 2), "51");
+  assert.equal(shouldShowNearestMark(r), false);
 });

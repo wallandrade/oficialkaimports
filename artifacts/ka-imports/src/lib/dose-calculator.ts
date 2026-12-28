@@ -264,9 +264,21 @@ export function calculateDose(input: DoseInput): { ok: true; result: DoseResult 
       syringeUnits: input.syringeUnits,
       fitsSyringe,
       biggerSyringe,
-      belowOneUnit: compare(units, int(1)) < 0,
+      // Pelo número mostrado (2 casas): 0,995 aparece como "1,00" e não leva o aviso.
+      belowOneUnit: compare(shownUnits, int(1)) < 0,
     },
   };
+}
+
+/**
+ * Mostra a "marca inteira mais próxima" só quando ela existe na seringa escolhida:
+ * a dose cabe, não é menor que 1 unidade e não cai exatamente numa marca.
+ */
+export function shouldShowNearestMark(result: DoseResult): boolean {
+  return result.fitsSyringe
+    && !result.belowOneUnit
+    && result.markDiffPercent.num !== 0n
+    && result.nearestMark <= BigInt(result.syringeUnits);
 }
 
 /** Mostra uma quantidade em mg; abaixo de 1 mg também mostra em mcg. */
