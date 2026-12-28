@@ -39,7 +39,8 @@ export function PharmaStoreChrome({
 }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   // left só no computador; no celular o painel ocupa a largura da tela.
-  const [menuPos, setMenuPos] = useState<{ top: number; left?: number } | null>(null);
+  // maxHeight = espaço que sobra até o fim da tela, para a lista inteira dar para rolar.
+  const [menuPos, setMenuPos] = useState<{ top: number; left?: number; maxHeight: number } | null>(null);
   const categoriesRef = useRef<HTMLDivElement>(null);
   const categoriesButtonRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -51,12 +52,18 @@ export function PharmaStoreChrome({
   // O Kit já tem botão próprio ao lado de Categorias; não repete nas outras listas.
   const listCategories = categories.filter((category) => !isKitCategoryKey(category));
 
-  function openCategories() {
+  function measureMenu(): boolean {
     const rect = categoriesButtonRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect) return false;
     const desktop = window.innerWidth >= 768;
-    setMenuPos({ top: rect.bottom + 8, left: desktop ? Math.max(8, rect.left) : undefined });
-    setCategoriesOpen(true);
+    const top = rect.bottom + 8;
+    const maxHeight = Math.max(160, Math.min(window.innerHeight * 0.7, window.innerHeight - top - 12));
+    setMenuPos({ top, left: desktop ? Math.max(8, rect.left) : undefined, maxHeight });
+    return true;
+  }
+
+  function openCategories() {
+    if (measureMenu()) setCategoriesOpen(true);
   }
 
   function pickCategory(category: string) {
@@ -77,6 +84,19 @@ export function PharmaStoreChrome({
     return () => {
       document.removeEventListener("mousedown", handlePointer);
       document.removeEventListener("touchstart", handlePointer);
+    };
+  }, [categoriesOpen]);
+
+  // A faixa de atalhos fica fora do cabeçalho fixo: ao rolar a página, o botão sobe
+  // até o cabeçalho grudar no topo. O painel acompanha o botão.
+  useEffect(() => {
+    if (!categoriesOpen) return;
+    const follow = () => { measureMenu(); };
+    window.addEventListener("scroll", follow, { passive: true });
+    window.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow);
+      window.removeEventListener("resize", follow);
     };
   }, [categoriesOpen]);
 
@@ -261,8 +281,10 @@ export function PharmaStoreChrome({
           <div
             role="dialog"
             aria-label="Categorias"
-            className="fixed left-3 right-3 z-50 max-h-[70vh] overflow-y-auto overscroll-contain rounded-2xl border border-black/5 bg-white p-3 shadow-xl md:right-auto md:w-[22rem]"
-            style={menuPos.left === undefined ? { top: menuPos.top } : { top: menuPos.top, left: menuPos.left }}
+            className="fixed left-3 right-3 z-50 overflow-y-auto overscroll-contain rounded-2xl border border-black/5 bg-white p-3 shadow-xl md:right-auto md:w-[22rem]"
+            style={menuPos.left === undefined
+              ? { top: menuPos.top, maxHeight: menuPos.maxHeight }
+              : { top: menuPos.top, left: menuPos.left, maxHeight: menuPos.maxHeight }}
           >
             <div className="mb-3 flex items-center justify-between">
               <span className="text-base font-bold text-neutral-900">Categorias</span>
