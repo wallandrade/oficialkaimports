@@ -405,6 +405,7 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
           onOpenMenu={() => setMenuOpen((open) => !open)}
           onOpenSupport={openSupportWhatsApp}
           categories={pharmaCategories}
+          categoryGroupsRaw={siteSettings.store_category_groups}
           activeCategory={pharmaFilters.categoria}
           onSelectCategory={selectPharmaCategory}
         />

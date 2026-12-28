@@ -13,6 +13,7 @@ import { SellerWeeklyGoalCard, type SellerWeeklyGoal } from "@/components/admin/
 import { initialOverviewSellerFilter, weeklyGoalQuery } from "@/lib/admin-overview-seller";
 import { MOTOBOY_PIX_DELIVERY_ONLY_KEY, parseMotoboyPixDeliveryOnly } from "@/lib/motoboy-pix-split";
 import { WhatsappN8nSettings } from "@/components/admin/WhatsappN8nSettings";
+import { CategoryGroupsSettingsCard } from "@/components/admin/CategoryGroupsSettingsCard";
 import { ShopeeRouteBadge, ShopeeRouteOrderControls, ShopeeRouteSettingsCard } from "@/components/admin/ShopeeRouteAdmin";
 import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
 import { WhatsappRecoveryPanel } from "@/components/admin/WhatsappRecoveryPanel";
@@ -22695,7 +22696,7 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
   adminTenantId: string;
   settings: Record<string, string>;
   loading: Record<string, boolean>;
-  products: Array<{ id?: string; name?: string | null; image?: string | null; price?: number | null; promoPrice?: number | null }>;
+  products: Array<{ id?: string; name?: string | null; image?: string | null; price?: number | null; promoPrice?: number | null; category?: string | null }>;
   clientErrors: ClientErrorEvent[];
   clientErrorsLoading: boolean;
   onRefreshClientErrors: () => void;
@@ -23091,6 +23092,15 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
             </Button>
           </div>
         </div>
+
+        {canUsePharmaTheme ? (
+          <CategoryGroupsSettingsCard
+            settings={settings}
+            loading={loading}
+            categories={products.map((product) => String(product.category ?? ""))}
+            onSave={onSave}
+          />
+        ) : null}
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           <ImageUploadCard
