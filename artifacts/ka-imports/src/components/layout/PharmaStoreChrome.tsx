@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Link } from "wouter";
-import { ChevronDown, Menu, ShoppingBag, UserCircle2 } from "lucide-react";
-import { pharmaCategorySelected } from "@/lib/pharma-home-showcases";
+import { Calculator, ChevronDown, ChevronRight, Menu, MessageCircle, ShoppingBag, UserCircle2, X } from "lucide-react";
+import { KIT_CATEGORY_LABEL, isKitCategoryKey, pharmaCategorySelected } from "@/lib/pharma-home-showcases";
 import { StoreWordmark } from "@/components/layout/StoreWordmark";
 
 export function PharmaStoreChrome({
@@ -16,6 +16,7 @@ export function PharmaStoreChrome({
   itemCount,
   onOpenCart,
   onOpenMenu,
+  onOpenSupport,
   categories,
   activeCategory,
   onSelectCategory,
@@ -31,23 +32,36 @@ export function PharmaStoreChrome({
   itemCount: number;
   onOpenCart: () => void;
   onOpenMenu: () => void;
+  onOpenSupport: () => void;
   categories: string[];
   activeCategory: string;
   onSelectCategory: (category: string) => void;
 }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  // left só no computador; no celular o painel ocupa a largura da tela.
+  const [menuPos, setMenuPos] = useState<{ top: number; left?: number } | null>(null);
   const categoriesRef = useRef<HTMLDivElement>(null);
   const categoriesButtonRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ x: number; scroll: number; moved: boolean } | null>(null);
   const suppressClickRef = useRef(false);
 
+  const hasKit = categories.some((category) => isKitCategoryKey(category));
+  const kitSelected = hasKit && pharmaCategorySelected(KIT_CATEGORY_LABEL, activeCategory);
+  // O Kit já tem botão próprio ao lado de Categorias; não repete nas outras listas.
+  const listCategories = categories.filter((category) => !isKitCategoryKey(category));
+
   function openCategories() {
     const rect = categoriesButtonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setMenuPos({ top: rect.bottom + 8, left: Math.max(8, rect.left) });
+    const desktop = window.innerWidth >= 768;
+    setMenuPos({ top: rect.bottom + 8, left: desktop ? Math.max(8, rect.left) : undefined });
     setCategoriesOpen(true);
+  }
+
+  function pickCategory(category: string) {
+    onSelectCategory(category);
+    setCategoriesOpen(false);
   }
 
   useEffect(() => {
@@ -64,6 +78,15 @@ export function PharmaStoreChrome({
       document.removeEventListener("mousedown", handlePointer);
       document.removeEventListener("touchstart", handlePointer);
     };
+  }, [categoriesOpen]);
+
+  useEffect(() => {
+    if (!categoriesOpen) return;
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setCategoriesOpen(false);
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
   }, [categoriesOpen]);
 
   useEffect(() => {
@@ -107,6 +130,30 @@ export function PharmaStoreChrome({
   }
 
   return (
+    <>
+    {/* Atalhos no topo, acima da logo (rola junto com a página; o cabeçalho abaixo fica fixo). */}
+    <div className="ka-pharma-quick-links w-full border-b border-black/5 bg-[#f6f7f9]">
+      <div
+        className="ka-pharma-chip-row flex items-center gap-2 overflow-x-auto px-3 py-1.5 md:justify-end"
+        style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+      >
+        <Link
+          href="/calculadora"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800"
+        >
+          <Calculator className="w-3.5 h-3.5 text-[var(--pharma-green-ink,#166534)]" />
+          Calculadora
+        </Link>
+        <button
+          type="button"
+          onClick={onOpenSupport}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800"
+        >
+          <MessageCircle className="w-3.5 h-3.5 text-green-600" />
+          Suporte
+        </button>
+      </div>
+    </div>
     <div className="ka-pharma-header sticky top-0 z-40 w-full border-b border-black/5 bg-white">
       <div className="relative flex items-center gap-2 px-3 py-2">
         <button
@@ -187,13 +234,16 @@ export function PharmaStoreChrome({
           >
             🔥 Promoções 🔥
           </Link>
-          <Link
-            href="/calculadora"
-            className="inline-flex h-9 shrink-0 items-center rounded-full border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-800"
-          >
-            Calculadora
-          </Link>
-          {categories.map((category) => {
+          {hasKit && (
+            <button
+              type="button"
+              onClick={() => onSelectCategory(kitSelected ? "" : KIT_CATEGORY_LABEL)}
+              className={`inline-flex h-9 shrink-0 items-center rounded-full border px-3 text-sm font-semibold ${kitSelected ? "border-[var(--pharma-green,#22c55e)] text-[var(--pharma-green-ink,#166534)]" : "border-neutral-200 bg-white text-neutral-800"}`}
+            >
+              Kits
+            </button>
+          )}
+          {listCategories.map((category) => {
             const selected = pharmaCategorySelected(category, activeCategory);
             return (
               <button
@@ -209,38 +259,73 @@ export function PharmaStoreChrome({
         </div>
         {categoriesOpen && menuPos && (
           <div
-            className="fixed z-50 w-[min(20rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-y-auto rounded-2xl border border-black/5 bg-white p-2 shadow-xl"
-            style={{ top: menuPos.top, left: menuPos.left }}
+            role="dialog"
+            aria-label="Categorias"
+            className="fixed left-3 right-3 z-50 max-h-[70vh] overflow-y-auto overscroll-contain rounded-2xl border border-black/5 bg-white p-3 shadow-xl md:right-auto md:w-[22rem]"
+            style={menuPos.left === undefined ? { top: menuPos.top } : { top: menuPos.top, left: menuPos.left }}
           >
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-base font-bold text-neutral-900">Categorias</span>
               <button
                 type="button"
-                onClick={() => {
-                  onSelectCategory("");
-                  setCategoriesOpen(false);
-                }}
-                className={`mb-1 w-full rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${activeCategory ? "text-neutral-700 hover:bg-neutral-50" : "bg-[var(--pharma-green,#22c55e)] text-white"}`}
+                onClick={() => setCategoriesOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => pickCategory("")}
+                className={`rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${activeCategory ? "bg-neutral-50 text-neutral-800 hover:bg-neutral-100" : "bg-[var(--pharma-green,#22c55e)] text-white"}`}
               >
                 Todos os produtos
               </button>
-              {categories.map((category) => {
-                const selected = pharmaCategorySelected(category, activeCategory);
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => {
-                      onSelectCategory(selected ? "" : category);
-                      setCategoriesOpen(false);
-                    }}
-                    className={`w-full rounded-xl px-3 py-2.5 text-left text-sm ${selected ? "bg-[var(--pharma-green,#22c55e)] font-semibold text-white" : "text-neutral-700 hover:bg-neutral-50"}`}
-                  >
-                    {category}
-                  </button>
-                );
-              })}
+              {hasKit ? (
+                <button
+                  type="button"
+                  onClick={() => pickCategory(kitSelected ? "" : KIT_CATEGORY_LABEL)}
+                  className={`rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${kitSelected ? "bg-[var(--pharma-green,#22c55e)] text-white" : "bg-neutral-50 text-neutral-800 hover:bg-neutral-100"}`}
+                >
+                  Kits
+                </button>
+              ) : (
+                <Link
+                  href={offersHref}
+                  onClick={() => setCategoriesOpen(false)}
+                  className="rounded-xl bg-neutral-50 px-3 py-2.5 text-left text-sm font-semibold text-neutral-800 hover:bg-neutral-100"
+                >
+                  Promoções
+                </Link>
+              )}
+            </div>
+            {listCategories.length > 0 && (
+              <>
+                <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-neutral-400">Produtos</p>
+                <div className="divide-y divide-neutral-100">
+                  {listCategories.map((category) => {
+                    const selected = pharmaCategorySelected(category, activeCategory);
+                    return (
+                      <button
+                        key={category}
+                        type="button"
+                        onClick={() => pickCategory(selected ? "" : category)}
+                        className={`flex w-full items-center justify-between px-1 py-2.5 text-left text-sm ${selected ? "font-semibold text-[var(--pharma-green-ink,#166534)]" : "text-neutral-700"}`}
+                      >
+                        <span className="min-w-0 truncate">{category}</span>
+                        <ChevronRight className="w-4 h-4 shrink-0 text-neutral-400" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
     </div>
+    </>
   );
 }

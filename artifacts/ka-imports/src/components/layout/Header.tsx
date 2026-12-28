@@ -403,6 +403,7 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
           itemCount={itemCount}
           onOpenCart={() => setIsOpen(true)}
           onOpenMenu={() => setMenuOpen((open) => !open)}
+          onOpenSupport={openSupportWhatsApp}
           categories={pharmaCategories}
           activeCategory={pharmaFilters.categoria}
           onSelectCategory={selectPharmaCategory}
