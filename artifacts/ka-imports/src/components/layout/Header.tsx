@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useSearch } from "wouter";
-import { ShoppingBag, Search, Menu, X, MessageCircle, Home, UserCircle2 } from "lucide-react";
+import { ShoppingBag, Search, Menu, X, MessageCircle, Home, UserCircle2, Calculator } from "lucide-react";
 import { toast } from "sonner";
 import { getCustomerToken } from "@/lib/customer-auth";
 import { useCart } from "@/store/use-cart";
@@ -217,6 +217,7 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
     "grupo2",
     "minha-conta",
     "frete",
+    "calculadora",
   ]);
   const sellerSlug = rootSegment && !reservedRootSegments.has(rootSegment) ? rootSegment : "";
   const sellerHomeHref = sellerSlug ? `/${encodeURIComponent(sellerSlug)}` : "/";
@@ -465,6 +466,14 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
             <div className="flex items-center gap-2">
               {!minimal && (
                 <Link
+                  href="/calculadora"
+                  className="hidden lg:inline-flex items-center h-10 md:h-11 px-3 rounded-full text-sm font-semibold text-primary hover:bg-primary/5"
+                >
+                  Calculadora
+                </Link>
+              )}
+              {!minimal && (
+                <Link
                   href={isLoggedIn ? "/minha-conta/pedidos" : "/login"}
                   className="ka-header-account-link hidden md:inline-flex items-center gap-2 h-10 md:h-11 px-3 md:px-4 rounded-full border border-primary/20 hover:border-primary text-primary font-semibold text-sm transition-colors"
                 >
@@ -549,6 +558,15 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
               >
                 <Home className="w-5 h-5 text-primary" />
                 Produtos
+              </Link>
+
+              <Link
+                href="/calculadora"
+                className="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-primary/5 text-foreground font-medium transition-colors"
+                onClick={() => setMenuOpen(false)}
+              >
+                <Calculator className="w-5 h-5 text-primary" />
+                Calculadora de dose
               </Link>
 
               {isPharma && !isLoggedIn ? (

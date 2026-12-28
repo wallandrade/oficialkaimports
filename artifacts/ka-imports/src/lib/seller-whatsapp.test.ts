@@ -24,6 +24,7 @@ test("rotas sem vendedor não viram slug", () => {
   assert.equal(sellerSlugFromPathname("/ofertas"), "");
   assert.equal(sellerSlugFromPathname("/minha-conta/pedidos"), "");
   assert.equal(sellerSlugFromPathname("/produto/1"), "");
+  assert.equal(sellerSlugFromPathname("/calculadora"), "");
   assert.equal(sellerSlugFromPathname("/"), "");
   assert.equal(activeSellerSlug("/pix/tx", "kaique"), "kaique");
   assert.equal(activeSellerSlug("/beatriz", "kaique"), "beatriz");
