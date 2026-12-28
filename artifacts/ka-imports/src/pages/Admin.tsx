@@ -19416,8 +19416,8 @@ function CommissionPaymentsPanel({
                   aria-expanded={isExpanded}
                   className="w-full text-left flex items-start justify-between gap-2"
                 >
-                  <div>
-                    <p className="text-sm font-semibold">{batch.sellerCode}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold [overflow-wrap:anywhere]">{batch.sellerCode}</p>
                     <p className="text-xs text-muted-foreground">{batch.orderCount} pedido(s)</p>
                     <p className="text-sm font-bold text-foreground">Total travado {formatCurrency(batch.totalAmount)}</p>
                     {batch.appliedRate != null ? (
@@ -19430,8 +19430,8 @@ function CommissionPaymentsPanel({
                       {batch.status === "paid" ? "Pago" : "Aberto"}
                     </span>
                     {lineCount > 0 || batch.notes ? (
-                      <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                        {isExpanded ? "Ocultar comissões" : `Ver comissões${lineCount > 0 ? ` (${lineCount})` : ""}`}
+                      <span className="flex items-center gap-1 whitespace-nowrap text-xs font-medium text-muted-foreground">
+                        {isExpanded ? "Ocultar" : `Ver comissões${lineCount > 0 ? ` (${lineCount})` : ""}`}
                         {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </span>
                     ) : null}
