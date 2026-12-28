@@ -19242,6 +19242,15 @@ function CommissionPaymentsPanel({
     setSelectedOrderIds((prev) => prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]);
   };
 
+  const [expandedBatchIds, setExpandedBatchIds] = useState<Set<string>>(() => new Set());
+  const toggleBatch = (batchId: string) => {
+    setExpandedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(batchId)) next.delete(batchId); else next.add(batchId);
+      return next;
+    });
+  };
+
   const sellerOptions = sellers.length > 0 ? sellers : [];
 
   return (
@@ -19396,11 +19405,19 @@ function CommissionPaymentsPanel({
           <div className="max-h-[420px] overflow-auto space-y-2 pr-1">
             {batches.length === 0 ? (
               <div className="py-10 text-center text-sm text-muted-foreground">Nenhum lote criado ainda.</div>
-            ) : batches.map((batch) => (
+            ) : batches.map((batch) => {
+              const isExpanded = expandedBatchIds.has(batch.id);
+              const lineCount = batch.orders?.length ?? 0;
+              return (
               <div key={batch.id} className="rounded-xl border border-border bg-white p-3 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold">{batch.sellerCode}</p>
+                <button
+                  type="button"
+                  onClick={() => toggleBatch(batch.id)}
+                  aria-expanded={isExpanded}
+                  className="w-full text-left flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold [overflow-wrap:anywhere]">{batch.sellerCode}</p>
                     <p className="text-xs text-muted-foreground">{batch.orderCount} pedido(s)</p>
                     <p className="text-sm font-bold text-foreground">Total travado {formatCurrency(batch.totalAmount)}</p>
                     {batch.appliedRate != null ? (
@@ -19408,11 +19425,19 @@ function CommissionPaymentsPanel({
                     ) : null}
                     <p className="text-[11px] text-muted-foreground mt-0.5">Criado em {formatDateBR(batch.createdAt)}</p>
                   </div>
-                  <span className={`text-xs font-semibold px-2 py-1 rounded-full border ${batch.status === "paid" ? "bg-green-100 text-green-700 border-green-200" : "bg-amber-100 text-amber-700 border-amber-200"}`}>
-                    {batch.status === "paid" ? "Pago" : "Aberto"}
-                  </span>
-                </div>
-                {batch.orders && batch.orders.length > 0 ? (
+                  <div className="flex flex-col items-end gap-2 shrink-0">
+                    <span className={`text-xs font-semibold px-2 py-1 rounded-full border ${batch.status === "paid" ? "bg-green-100 text-green-700 border-green-200" : "bg-amber-100 text-amber-700 border-amber-200"}`}>
+                      {batch.status === "paid" ? "Pago" : "Aberto"}
+                    </span>
+                    {lineCount > 0 || batch.notes ? (
+                      <span className="flex items-center gap-1 whitespace-nowrap text-xs font-medium text-muted-foreground">
+                        {isExpanded ? "Ocultar" : `Ver comissões${lineCount > 0 ? ` (${lineCount})` : ""}`}
+                        {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+                {isExpanded && batch.orders && batch.orders.length > 0 ? (
                   <div className="space-y-1 rounded-lg bg-muted/30 p-2">
                     {batch.orders.map((order) => (
                       <div key={order.id} className="flex items-start justify-between gap-2 text-xs">
@@ -19424,7 +19449,7 @@ function CommissionPaymentsPanel({
                     ))}
                   </div>
                 ) : null}
-                {batch.notes ? <p className="text-xs text-muted-foreground">Obs.: {batch.notes}</p> : null}
+                {isExpanded && batch.notes ? <p className="text-xs text-muted-foreground">Obs.: {batch.notes}</p> : null}
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {batch.periodStartDate || batch.periodStart ? <span className="px-2 py-1 rounded-full border border-border bg-muted/30">De {formatDateOnlyLocal(batch.periodStartDate || batch.periodStart)}</span> : null}
                   {batch.periodEndDate || batch.periodEnd ? <span className="px-2 py-1 rounded-full border border-border bg-muted/30">Até {formatDateOnlyLocal(batch.periodEndDate || batch.periodEnd)}</span> : null}
@@ -19439,7 +19464,8 @@ function CommissionPaymentsPanel({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
