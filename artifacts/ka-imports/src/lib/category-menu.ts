@@ -9,8 +9,10 @@ export type CategoryGroup = { title: string; categories: string[] };
 /** title null = lista simples, sem cabeçalho (loja sem grupos configurados). */
 export type CategoryMenuSection = { title: string | null; categories: string[] };
 
+// Nome exato (só sem espaços nas pontas), igual ao filtro ?categoria= do catálogo.
+// "Kit" e "kit" são categorias diferentes e as duas aparecem no menu.
 function keyOf(value: string): string {
-  return value.trim().toLocaleLowerCase("pt-BR");
+  return value.trim();
 }
 
 /** Lê o valor salvo. Qualquer coisa estranha vira lista vazia, para o menu nunca quebrar. */

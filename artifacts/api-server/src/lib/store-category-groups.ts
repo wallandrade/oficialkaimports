@@ -8,7 +8,8 @@ export const STORE_CATEGORY_GROUPS_MAX_GROUPS = 20;
 export const STORE_CATEGORY_GROUPS_MAX_PER_GROUP = 100;
 export const STORE_CATEGORY_GROUP_TITLE_MAX = 40;
 const CATEGORY_NAME_MAX = 255;
-const RAW_MAX = 20000;
+// Cabe o máximo permitido (20 grupos × 100 categorias × 255 letras) com folga para o JSON.
+const RAW_MAX = 600000;
 
 export type StoreCategoryGroup = { title: string; categories: string[] };
 
@@ -62,9 +63,11 @@ export function parseStoreCategoryGroups(raw: unknown): StoreCategoryGroupsParse
     const categories: string[] = [];
     for (const rawCategory of rawCategories) {
       if (typeof rawCategory !== "string") continue;
-      const category = cleanText(rawCategory).slice(0, CATEGORY_NAME_MAX);
-      if (!category) continue;
-      const categoryKey = category.toLocaleLowerCase("pt-BR");
+      // Categoria guarda o nome exato do produto (só sem espaços nas pontas), porque a loja
+      // compara assim: "Kit" e "kit" são diferentes. Mexer no nome faria ela sair do grupo.
+      const category = rawCategory.trim();
+      if (!category || category.length > CATEGORY_NAME_MAX) continue;
+      const categoryKey = category;
       // Cada categoria fica em um grupo só: vale o primeiro.
       if (usedCategories.has(categoryKey)) continue;
       usedCategories.add(categoryKey);

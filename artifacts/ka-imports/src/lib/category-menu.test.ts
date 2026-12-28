@@ -11,7 +11,7 @@ test("sem grupos, mostra a lista simples como hoje", () => {
 
 test("agrupa, usa o nome da loja e manda o resto para Outras categorias", () => {
   const groups = parseCategoryGroups(JSON.stringify([
-    { title: "Cosméticos", categories: ["skincare ", "Cabelos", "Perfumes"] },
+    { title: "Cosméticos", categories: ["Skincare ", "Cabelos", "Perfumes"] },
     { title: "Vazio", categories: ["Não existe"] },
     { title: "Saúde", categories: ["Emagrecimento", "Cabelos"] },
   ]));
@@ -32,4 +32,12 @@ test("valor salvo estranho não quebra o menu", () => {
     assert.deepEqual(parseCategoryGroups(raw), [], String(raw));
   }
   assert.deepEqual(parseCategoryGroups('[{"title":"A","categories":["B",3," "]}]'), [{ title: "A", categories: ["B"] }]);
+});
+
+test("nomes que só mudam na maiúscula são categorias diferentes e as duas aparecem", () => {
+  const groups = [{ title: "Peptídeos", categories: ["Tirzepatida"] }];
+  assert.deepEqual(buildCategoryMenu(groups, ["Tirzepatida", "tirzepatida", "Outro"]), [
+    { title: "Peptídeos", categories: ["Tirzepatida"] },
+    { title: OTHER_CATEGORIES_TITLE, categories: ["tirzepatida", "Outro"] },
+  ]);
 });

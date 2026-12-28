@@ -2582,6 +2582,8 @@ export default function Admin() {
   // Products
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
+  // true depois que a lista de produtos carregou pelo menos uma vez (o card de grupos de categorias depende dela)
+  const [productsLoadedOnce, setProductsLoadedOnce] = useState(false);
   const [productForm, setProductForm] = useState<Partial<AdminProduct> & { _editing?: boolean }>({});
   const [productSaving, setProductSaving] = useState(false);
   const [productDeleting, setProductDeleting] = useState<string | null>(null);
@@ -4030,6 +4032,7 @@ export default function Admin() {
       if (!res.ok) return;
       const data = await res.json() as { products: AdminProduct[] };
       setProducts(data.products || []);
+      setProductsLoadedOnce(true);
     } catch { /* ignore */ }
     finally { setProductsLoading(false); }
   }, [handleUnauthorized]);
@@ -6026,7 +6029,7 @@ export default function Admin() {
     else if (tab === "inventory")  { fetchInventoryOverview(); fetchProducts(); }
     else if (tab === "coupons")    { fetchCoupons(); fetchProducts(); }
     else if (tab === "products")   fetchProducts();
-    else if (tab === "configuracoes") { fetchSettings(); fetchClientErrors(); fetchBrevoStatus(); }
+    else if (tab === "configuracoes") { fetchSettings(); fetchClientErrors(); fetchBrevoStatus(); fetchProducts(); }
     else if (tab === "checkout" || tab === "seguro") { fetchSettings(); fetchProducts(); }
     else if (tab === "sellers")    { fetchSellers(); fetchSellerData(); }
     else if (tab === "fretes")     { fetchShippingOptions(); fetchMotoboyNeighborhoods(); fetchMotoboyCepRanges(); fetchProducts(); fetchSettings(); fetchYuryCoverageStatus(); }
@@ -12801,6 +12804,8 @@ export default function Admin() {
               settings={settings}
               loading={settingsLoading}
               products={products}
+              productsReady={productsLoadedOnce}
+              productsLoading={productsLoading}
               clientErrors={clientErrors}
               clientErrorsLoading={clientErrorsLoading}
               onRefreshClientErrors={fetchClientErrors}
@@ -22692,11 +22697,13 @@ function ImageUploadCard({
   );
 }
 
-function ConfiguracoesPanel({ adminTenantId, settings, loading, products, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, onReloadSettings, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, brevoSenderEmail, setBrevoSenderEmail, brevoSenderName, setBrevoSenderName, brevoSenderSaving, onSaveBrevoSender, brevoPasswordResetReady, webhookPixUrl }: {
+function ConfiguracoesPanel({ adminTenantId, settings, loading, products, productsReady, productsLoading, clientErrors, clientErrorsLoading, onRefreshClientErrors, onTestOutboundWebhook, onSave, onDelete, onReloadSettings, brevoApiKey, setBrevoApiKey, brevoConfigured, brevoTesting, onTestBrevoConnection, brevoSenderEmail, setBrevoSenderEmail, brevoSenderName, setBrevoSenderName, brevoSenderSaving, onSaveBrevoSender, brevoPasswordResetReady, webhookPixUrl }: {
   adminTenantId: string;
   settings: Record<string, string>;
   loading: Record<string, boolean>;
-  products: Array<{ id?: string; name?: string | null; image?: string | null; price?: number | null; promoPrice?: number | null; category?: string | null }>;
+  products: Array<{ id?: string; name?: string | null; image?: string | null; price?: number | null; promoPrice?: number | null; category?: string | null; isActive?: boolean }>;
+  productsReady: boolean;
+  productsLoading: boolean;
   clientErrors: ClientErrorEvent[];
   clientErrorsLoading: boolean;
   onRefreshClientErrors: () => void;
@@ -23097,7 +23104,10 @@ function ConfiguracoesPanel({ adminTenantId, settings, loading, products, client
           <CategoryGroupsSettingsCard
             settings={settings}
             loading={loading}
-            categories={products.map((product) => String(product.category ?? ""))}
+            // Só produtos ativos: é o que a loja mostra no menu.
+            categories={products.filter((product) => product.isActive !== false).map((product) => String(product.category ?? ""))}
+            categoriesReady={productsReady}
+            categoriesLoading={productsLoading}
             onSave={onSave}
           />
         ) : null}

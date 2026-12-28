@@ -10,8 +10,9 @@ type SaveFn = (key: string, value: string, options?: { quiet?: boolean }) => Pro
 const MAX_GROUPS = 20;
 const TITLE_MAX = 40;
 
+// Nome exato (só sem espaços nas pontas): é assim que o filtro da loja compara a categoria.
 function keyOf(value: string): string {
-  return value.trim().toLocaleLowerCase("pt-BR");
+  return value.trim();
 }
 
 /**
@@ -23,19 +24,25 @@ export function CategoryGroupsSettingsCard({
   settings,
   loading,
   categories,
+  categoriesReady,
+  categoriesLoading,
   onSave,
 }: {
   settings: Record<string, string>;
   loading: Record<string, boolean>;
   /** Categorias que existem nos produtos hoje. */
   categories: string[];
+  /** A lista de produtos já carregou pelo menos uma vez. Antes disso, nada aqui pode ser salvo. */
+  categoriesReady: boolean;
+  categoriesLoading: boolean;
   onSave: SaveFn;
 }) {
   const saved = settings[STORE_CATEGORY_GROUPS_KEY] ?? "";
   const [groups, setGroups] = useState<CategoryGroup[]>(() => parseCategoryGroups(saved));
   // Enquanto não mexeu, acompanha o valor salvo; depois, nada do servidor apaga o que está editando.
   const [edited, setEdited] = useState(false);
-  const busy = !!loading[STORE_CATEGORY_GROUPS_KEY];
+  // Sem a lista de produtos não dá para saber quais categorias existem: o card fica travado.
+  const busy = !!loading[STORE_CATEGORY_GROUPS_KEY] || !categoriesReady;
 
   useEffect(() => {
     if (!edited) setGroups(parseCategoryGroups(saved));
@@ -112,11 +119,12 @@ export function CategoryGroupsSettingsCard({
     }
     const titles = new Set<string>();
     for (const group of cleaned) {
-      if (titles.has(keyOf(group.title))) {
+      const titleKey = group.title.toLocaleLowerCase("pt-BR");
+      if (titles.has(titleKey)) {
         toast.error(`O grupo "${group.title}" aparece duas vezes.`);
         return;
       }
-      titles.add(keyOf(group.title));
+      titles.add(titleKey);
     }
     const ok = await onSave(STORE_CATEGORY_GROUPS_KEY, cleaned.length > 0 ? JSON.stringify(cleaned) : "");
     if (ok) setEdited(false);
@@ -133,7 +141,16 @@ export function CategoryGroupsSettingsCard({
         Sem nenhum grupo, o menu mostra a lista simples, como antes. Kit não entra aqui porque já tem botão próprio.
       </p>
 
-      {storeCategories.length === 0 && (
+      {!categoriesReady && (
+        <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          {categoriesLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          {categoriesLoading
+            ? "Carregando as categorias dos produtos..."
+            : "Não consegui carregar as categorias dos produtos. Saia e abra esta aba de novo."}
+        </p>
+      )}
+
+      {categoriesReady && storeCategories.length === 0 && (
         <p className="mb-3 text-sm text-amber-700">Nenhuma categoria encontrada nos produtos ainda.</p>
       )}
 
@@ -180,7 +197,7 @@ export function CategoryGroupsSettingsCard({
                 );
               })}
             </div>
-            {group.categories.some((c) => !storeCategories.some((s) => keyOf(s) === keyOf(c))) && (
+            {categoriesReady && group.categories.some((c) => !storeCategories.some((s) => keyOf(s) === keyOf(c))) && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <span>Sem produto hoje (não aparece na loja):</span>
                 {group.categories
