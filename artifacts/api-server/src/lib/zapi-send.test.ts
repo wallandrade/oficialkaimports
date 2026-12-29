@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendZapiMessage, zapiOutboundRequest } from "./zapi-send";
+import { sendZapiMessage, zapiCredentials, zapiOutboundRequest } from "./zapi-send";
 
 const FAKE_PHONE = "5500000000000";
 const REAL_PHONE = "5511999991234";
@@ -9,6 +9,18 @@ const ENV = {
   ZAPI_MAIN_TOKEN: "tok",
   ZAPI_CLIENT_TOKEN: "cli",
 };
+
+test("Ka bot lê só as variáveis próprias, sem cair na instância principal", () => {
+  assert.equal(zapiCredentials("ka_bot", ENV), null);
+  assert.deepEqual(
+    zapiCredentials("ka_bot", {
+      ...ENV,
+      ZAPI_KA_BOT_INSTANCE_ID: "ka-inst",
+      ZAPI_KA_BOT_TOKEN: "ka-tok",
+    }),
+    { instanceId: "ka-inst", token: "ka-tok", clientToken: "cli" },
+  );
+});
 
 test("o corpo do send-text não leva token", () => {
   const request = zapiOutboundRequest({ phone: FAKE_PHONE, kind: "text", message: "pedido pago" });

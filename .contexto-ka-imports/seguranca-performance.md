@@ -1,12 +1,13 @@
 # Segurança e performance — KA Imports
 
-> **Última atualização:** 2026-11-28
+> **Última atualização:** 2026-12-29
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-29 | Log do disparo agendado mascara o telefone | Falha de envio e de teste levam `phoneMask` `***` + 4 dígitos, sem texto e sem token. Credencial do Ka bot só no ambiente | A lista do admin autenticado ainda mostra o número, porque o dono precisa conferir o resultado |
 | 2026-11-28 | Tela de senha do site sem widget por cima | Prova social e relâmpago não montam em “Acesso Restrito” nem antes da resposta de `GET /api/is-protected`. O draw da visita única não sai nessa tela. A senha continua só no POST de verificação | Falha da consulta ainda abre a vitrine. A senha não é devolvida no GET |
 | 2026-11-28 | Ligar a liberação não abre a loja no meio do save | A data e a mensagem são gravadas antes de `site_release_enabled` = `1`. Desligar continua gravando o `0` primeiro | `decideSiteProtection`. Quem já entrou na sessão |
 | 2026-11-28 | Card da senha do site segue o estado efetivo | “Proteção ativa” só com `site: true` em `GET /api/is-protected`. Senha salva com a loja aberta não aparece como proteção. `DELETE` de setting sem `res.ok` não tira a chave da tela. A senha não entra nesse texto | Quem já desbloqueou a sessão continua dentro. A senha não vai para o log nem para `PUBLIC_KEYS` |

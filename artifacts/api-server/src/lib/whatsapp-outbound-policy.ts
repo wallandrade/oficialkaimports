@@ -23,7 +23,7 @@ export const WHATSAPP_CHANNEL_SETTING_KEYS = Object.values(WHATSAPP_CHANNEL_SETT
 
 export type WhatsappNoticeOrigin = keyof typeof WHATSAPP_CHANNEL_SETTING;
 export type WhatsappChannel = "direto" | "n8n";
-export type WhatsappInstanceKey = "main" | "poly";
+export type WhatsappInstanceKey = "main" | "poly" | "ka_bot";
 export type WhatsappOutboundKind = "text" | "image" | "option_list";
 
 const ORIGIN_BY_SETTING = new Map<string, WhatsappNoticeOrigin>(
@@ -76,5 +76,8 @@ export function isFakeWhatsappPhone(phone: string): boolean {
 }
 
 export function whatsappInstanceKey(value: unknown): WhatsappInstanceKey {
-  return String(value || "").trim().toLowerCase() === "poly" ? "poly" : "main";
+  const key = String(value || "").trim().toLowerCase();
+  if (key === "poly") return "poly";
+  if (key === "ka_bot") return "ka_bot";
+  return "main";
 }

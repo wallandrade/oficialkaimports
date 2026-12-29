@@ -19,6 +19,7 @@ import type { AdminOrderClientCorrection } from "@/lib/admin-page-types";
 import { WhatsappRecoveryPanel } from "@/components/admin/WhatsappRecoveryPanel";
 import { WhatsAppGroupCampaignCard } from "@/components/admin/WhatsAppGroupCampaignCard";
 import { WhatsAppGroupModerationCard } from "@/components/admin/WhatsAppGroupModerationCard";
+import { WhatsappCampaignPanel } from "@/components/admin/WhatsappCampaignPanel";
 import { orderToPostPaymentText } from "@/lib/post-payment-message";
 import { storeNotificationIcon } from "@/lib/store-logo";
 import {
@@ -1446,7 +1447,7 @@ function OrderBumpsPanel({ bumps, products, form, setForm, creating, toggling, d
   );
 }
 
-type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos" | "conciliacaoPix";
+type TabType = "orders" | "charges" | "sellers" | "commissions" | "coupons" | "flashOffers" | "products" | "fretes" | "orderBumps" | "kyc" | "users" | "customers" | "affiliates" | "recurringCustomers" | "support" | "recuperacao" | "automacao" | "disparos" | "inventory" | "webhook" | "configuracoes" | "despesas" | "checkout" | "seguro" | "socialProof" | "raffles" | "lojas" | "supplierPurchases" | "envioecom" | "listaNegra" | "extrato" | "depositos" | "conciliacaoPix";
 type LojasSubTab = "criar" | "pedidos" | "cadastradas";
 type FilialScopeSubTab = "pedidos" | "produtos" | "estoque";
 
@@ -2802,6 +2803,7 @@ export default function Admin() {
   const canManageAffiliatesTab = hasGlobalAccess;
   const canEditOrders = hasGlobalAccess;
   const canViewSupplierPurchasesTab = hasGlobalAccess && adminTenantId !== "tenant_loja1";
+  const canManageCampaignsTab = hasGlobalAccess && adminTenantId !== "tenant_fh-imports";
   const filialTenantOptions = tenants.filter((tenant) => tenant.id !== "tenant_loja1");
   const selectedFilialTenant = filialTenantOptions.find((tenant) => tenant.id === selectedFilialTenantId) || null;
   const filteredFilialPurchaseRequests = selectedFilialTenantId
@@ -6387,10 +6389,10 @@ export default function Admin() {
   }, [tab, authChecked, fetchUsers, fetchCustomers, fetchRecurringCustomers]);
 
   useEffect(() => {
-    if ((tab === "products" && !canManageProductsTab) || (tab === "flashOffers" && !canManageProductsTab) || (tab === "raffles" && !canManageRafflesTab) || (tab === "seguro" && !canManageInsuranceTab) || (tab === "affiliates" && !canManageAffiliatesTab) || (!isPrimary && PRIMARY_ONLY_TABS.has(tab)) || (tab === "lojas" && !canManageTenants) || (tab === "supplierPurchases" && !canViewSupplierPurchasesTab) || ((tab === "envioecom" || tab === "listaNegra") && !canManageShippingTab)) {
+    if ((tab === "products" && !canManageProductsTab) || (tab === "flashOffers" && !canManageProductsTab) || (tab === "raffles" && !canManageRafflesTab) || (tab === "seguro" && !canManageInsuranceTab) || (tab === "affiliates" && !canManageAffiliatesTab) || (!isPrimary && PRIMARY_ONLY_TABS.has(tab)) || (tab === "lojas" && !canManageTenants) || (tab === "supplierPurchases" && !canViewSupplierPurchasesTab) || ((tab === "envioecom" || tab === "listaNegra") && !canManageShippingTab) || (tab === "disparos" && !canManageCampaignsTab)) {
       setTab("orders");
     }
-  }, [isPrimary, tab, canManageTenants, canManageProductsTab, canManageRafflesTab, canManageInsuranceTab, canManageAffiliatesTab, canViewSupplierPurchasesTab, canManageShippingTab]);
+  }, [isPrimary, tab, canManageTenants, canManageProductsTab, canManageRafflesTab, canManageInsuranceTab, canManageAffiliatesTab, canViewSupplierPurchasesTab, canManageShippingTab, canManageCampaignsTab]);
 
   useEffect(() => {
     if (!authChecked || tab !== "supplierPurchases") return;
@@ -8583,6 +8585,9 @@ export default function Admin() {
             { key: "kyc", label: "KYC", icon: "ShieldCheck", count: kycList.length > 0 ? kycList.filter((k) => k.status === "submitted").length : undefined },
             { key: "support", label: "Suporte", icon: "MessageCircle", count: supportTickets.filter((t) => t.status === "open").length || undefined },
             { key: "recuperacao", label: "Recuperação", icon: "MessageCircle" },
+            ...(canManageCampaignsTab ? [
+              { key: "disparos" as TabType, label: "Disparos agendados", icon: "Send" },
+            ] : []),
             ...(canManageRafflesTab ? [
               { key: "raffles" as TabType, label: "Rifas", icon: "Ticket", count: rafflesList.length || undefined },
             ] : []),
@@ -8943,6 +8948,8 @@ export default function Admin() {
             <WhatsAppGroupModerationCard />
             <WhatsAppGroupCampaignCard />
           </div>
+        ) : tab === "disparos" && canManageCampaignsTab ? (
+          <WhatsappCampaignPanel />
         ) : tab === "recuperacao" ? (
           <WhatsappRecoveryPanel />
         ) : tab === "support" ? (

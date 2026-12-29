@@ -48,6 +48,13 @@ export function zapiCredentials(
     if (!validPart(instanceId) || !validPart(token) || !validPart(clientToken)) return null;
     return { instanceId, token, clientToken };
   }
+  if (instance === "ka_bot") {
+    const instanceId = readPart(env, "ZAPI_KA_BOT_INSTANCE_ID");
+    const token = readPart(env, "ZAPI_KA_BOT_TOKEN");
+    const clientToken = readPart(env, "ZAPI_KA_BOT_CLIENT_TOKEN") || readPart(env, "ZAPI_CLIENT_TOKEN");
+    if (!validPart(instanceId) || !validPart(token) || !validPart(clientToken)) return null;
+    return { instanceId, token, clientToken };
+  }
   return zapiMainCredentials(env);
 }
 

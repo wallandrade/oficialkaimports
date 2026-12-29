@@ -15,6 +15,7 @@ import { startMetaAdsSyncJob } from "./meta-ads-job";
 import { startWhatsappRecoveryJob } from "./lib/whatsapp-recovery-job";
 import { startWhatsappGroupJob } from "./whatsapp-group-job";
 import { startWhatsappOutboundJob } from "./whatsapp-outbound-job";
+import { startWhatsappCampaignJob } from "./whatsapp-campaign-job";
 import { startBackupWatchdogJob } from "./backup-watchdog-job";
 import { startBancoMcpPixJob } from "./banco-mcp-pix-job";
 import { syncOpenReshipmentsSentFromEnvioEcom } from "./lib/reshipments";
@@ -66,6 +67,7 @@ async function bootstrap(): Promise<void> {
     startWhatsappRecoveryJob();
     startWhatsappGroupJob();
     startWhatsappOutboundJob();
+    startWhatsappCampaignJob();
     startBackupWatchdogJob();
     startBancoMcpPixJob();
     void reconcilePendingOrderLogistics().catch((error) => {
