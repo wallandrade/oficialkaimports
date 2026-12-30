@@ -9,6 +9,8 @@ import {
   previewCampaignContacts,
   type CampaignContactInput,
   type CampaignInstanceKey,
+      type CampaignPacing,
+  
   type CampaignPreview,
   type CampaignStatus,
 } from "./whatsapp-campaign-core";
@@ -547,3 +549,58 @@ export async function updateCampaignAutoReply(
   );
   return campaignAutoReplySaveFound(asRows(rows)[0]);
 }
+
+export async function updateCampaignDetails(
+  tenantId: string,
+  id: string,
+  input: { name: string | null; message: string; pacing: CampaignPacing },
+): Promise<boolean> {
+  const [header] = await pool.query(
+    `UPDATE whatsapp_campaigns
+     SET name = ?, message = ?,
+         batch_size = ?, batch_interval_minutes = ?, delay_min_seconds = ?, delay_max_seconds = ?,
+         window_start = ?, window_end = ?, consecutive_failure_threshold = ?,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND tenant_id = ? AND status IN ('scheduled', 'sending', 'paused')`,
+    [
+      input.name,
+      input.message,
+      input.pacing.batchSize,
+      input.pacing.batchIntervalMinutes,
+      input.pacing.delayMinSeconds,
+      input.pacing.delayMaxSeconds,
+      input.pacing.windowStart,
+      input.pacing.windowEnd,
+      input.pacing.consecutiveFailureThreshold,
+      id,
+      tenantId,
+    ],
+  );
+  return affectedRows(header) > 0;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
