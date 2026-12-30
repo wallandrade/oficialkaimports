@@ -479,6 +479,10 @@ function isNoisyLogPath(path: string): boolean {
   return NOISY_LOG_PATH_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+function redactCampaignWebhookUrl(url: string): string {
+  return String(url || "").replace(/(\/api\/whatsapp\/campaigns\/inbound\/)[^/?#]+/i, "$1[REDACTED]");
+}
+
 app.use((req, res, next) => {
   // Only log if it's a sensitive path or development mode, excluding known poll endpoints.
   const isVerbosePath = Array.from(VERBOSE_LOG_PATHS).some((path) => req.path.startsWith(path));
@@ -493,9 +497,9 @@ app.use((req, res, next) => {
           authorization: req.headers.authorization ? "[REDACTED]" : undefined,
           cookie: req.headers.cookie ? "[REDACTED]" : undefined,
         };
-        console.log(`[REQ] ${req.method} ${req.originalUrl} -> ${res.statusCode} ${Date.now() - startedAt}ms | headers:`, safeHeaders);
+        console.log(`[REQ] ${req.method} ${redactCampaignWebhookUrl(req.originalUrl)} -> ${res.statusCode} ${Date.now() - startedAt}ms | headers:`, safeHeaders);
       } else {
-        console.log(`[REQ] ${req.method} ${req.originalUrl} -> ${res.statusCode} ${Date.now() - startedAt}ms`);
+        console.log(`[REQ] ${req.method} ${redactCampaignWebhookUrl(req.originalUrl)} -> ${res.statusCode} ${Date.now() - startedAt}ms`);
       }
     });
   }
@@ -517,7 +521,7 @@ const apiCors = cors({
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Yury-Signature", "X-Yury-Timestamp", "X-Yury-Event-Id", "x-whatsapp-support-token"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Yury-Signature", "X-Yury-Timestamp", "X-Yury-Event-Id", "x-whatsapp-support-token", "x-zapi-campaign-webhook-secret"],
 });
 
 app.use((req, res, next) => {

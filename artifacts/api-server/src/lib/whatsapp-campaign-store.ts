@@ -12,6 +12,13 @@ import {
   type CampaignStatus,
 } from "./whatsapp-campaign-core";
 import {
+  campaignAutoReplySaveFound,
+  campaignAutoReplySupported,
+  parseCampaignYesKeywords,
+  serializeCampaignYesKeywords,
+  type CampaignAutoReplyConfig,
+} from "./whatsapp-campaign-reply-core";
+import {
   runCampaignTick,
   type CampaignRecord,
   type CampaignRecipient,
@@ -272,8 +279,13 @@ export async function insertCampaign(input: {
   };
   createdBy: string | null;
   contacts: Array<{ phone: string; name: string | null }>;
+  autoReply?: CampaignAutoReplyConfig;
 }): Promise<string> {
   const id = newId();
+  const requested = input.autoReply ?? { enabled: false, message: "", keywords: parseCampaignYesKeywords("") };
+  const autoReply = campaignAutoReplySupported(input.instanceKey)
+    ? requested
+    : { ...requested, enabled: false };
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -282,8 +294,9 @@ export async function insertCampaign(input: {
         (id, tenant_id, name, message, instance_key, status, scheduled_at,
          batch_size, batch_interval_minutes, delay_min_seconds, delay_max_seconds,
          window_start, window_end, consecutive_failure_threshold, consecutive_failures,
-         next_send_at, batch_sent_count, created_by)
-       VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)`,
+         next_send_at, batch_sent_count, created_by,
+         auto_reply_enabled, auto_reply_message, auto_reply_keywords)
+       VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)`,
       [
         id,
         input.tenantId,
@@ -300,6 +313,9 @@ export async function insertCampaign(input: {
         input.pacing.consecutiveFailureThreshold,
         input.scheduledAt,
         input.createdBy,
+        autoReply.enabled ? 1 : 0,
+        autoReply.message || null,
+        serializeCampaignYesKeywords(autoReply.keywords),
       ],
     );
     for (const contact of input.contacts) {
@@ -379,8 +395,26 @@ export async function getCampaignDetail(tenantId: string, id: string): Promise<{
     windowStart: string;
     windowEnd: string;
     consecutiveFailureThreshold: number;
+    autoReplyEnabled: boolean;
+    autoReplyMessage: string;
+    autoReplyKeywords: string;
+    repliesYes: number;
+    repliesOther: number;
+    autoReplySent: number;
+    autoReplyFailed: number;
   };
-  recipients: Array<{ id: string; phone: string; name: string | null; status: string; lastError: string | null; sentAt: string | null }>;
+  recipients: Array<{
+    id: string;
+    phone: string;
+    name: string | null;
+    status: string;
+    lastError: string | null;
+    sentAt: string | null;
+    replyText: string | null;
+    replyKind: string | null;
+    autoReplyStatus: string | null;
+    autoReplyError: string | null;
+  }>;
 } | null> {
   try {
     const [rows] = await pool.query(
@@ -389,14 +423,31 @@ export async function getCampaignDetail(tenantId: string, id: string): Promise<{
     );
     const row = asRows(rows)[0];
     if (!row) return null;
-    const [recipientRows] = await pool.query(
-      `SELECT id, phone, name, status, last_error, sent_at
-       FROM whatsapp_campaign_recipients
-       WHERE campaign_id = ? AND tenant_id = ?
-       ORDER BY created_at ASC
-       LIMIT 5000`,
-      [id, tenantId],
-    );
+    let recipientRows: unknown;
+    try {
+      const [joined] = await pool.query(
+        `SELECT r.id, r.phone, r.name, r.status, r.last_error, r.sent_at,
+                p.reply_text, p.reply_kind, p.auto_reply_status, p.auto_reply_error
+         FROM whatsapp_campaign_recipients r
+         LEFT JOIN whatsapp_campaign_replies p ON p.recipient_id = r.id AND p.campaign_id = r.campaign_id
+         WHERE r.campaign_id = ? AND r.tenant_id = ?
+         ORDER BY r.created_at ASC
+         LIMIT 5000`,
+        [id, tenantId],
+      );
+      recipientRows = joined;
+    } catch (err) {
+      if (!missingTable(err)) throw err;
+      const [plain] = await pool.query(
+        `SELECT id, phone, name, status, last_error, sent_at
+         FROM whatsapp_campaign_recipients
+         WHERE campaign_id = ? AND tenant_id = ?
+         ORDER BY created_at ASC
+         LIMIT 5000`,
+        [id, tenantId],
+      );
+      recipientRows = plain;
+    }
     const recipients = asRows(recipientRows).map((item) => ({
       id: String(item.id || ""),
       phone: String(item.phone || ""),
@@ -404,10 +455,18 @@ export async function getCampaignDetail(tenantId: string, id: string): Promise<{
       status: String(item.status || ""),
       lastError: item.last_error == null ? null : String(item.last_error),
       sentAt: stampMs(item.sent_at) == null ? null : new Date(stampMs(item.sent_at)!).toISOString(),
+      replyText: item.reply_text == null ? null : String(item.reply_text),
+      replyKind: item.reply_kind == null ? null : String(item.reply_kind),
+      autoReplyStatus: item.auto_reply_status == null ? null : String(item.auto_reply_status),
+      autoReplyError: item.auto_reply_error == null ? null : String(item.auto_reply_error),
     }));
     const sent = recipients.filter((item) => item.status === "sent").length;
     const failed = recipients.filter((item) => item.status === "failed").length;
     const pending = recipients.filter((item) => item.status === "pending" || item.status === "sending").length;
+    const repliesYes = recipients.filter((item) => item.replyKind === "yes").length;
+    const repliesOther = recipients.filter((item) => item.replyKind === "other").length;
+    const autoReplySent = recipients.filter((item) => item.autoReplyStatus === "sent").length;
+    const autoReplyFailed = recipients.filter((item) => item.autoReplyStatus === "failed").length;
     return {
       campaign: {
         id: String(row.id || ""),
@@ -429,6 +488,13 @@ export async function getCampaignDetail(tenantId: string, id: string): Promise<{
         windowStart: String(row.window_start || "08:00"),
         windowEnd: String(row.window_end || "20:00"),
         consecutiveFailureThreshold: Number(row.consecutive_failure_threshold || 5),
+        autoReplyEnabled: Number(row.auto_reply_enabled || 0) === 1,
+        autoReplyMessage: String(row.auto_reply_message || ""),
+        autoReplyKeywords: serializeCampaignYesKeywords(parseCampaignYesKeywords(row.auto_reply_keywords)),
+        repliesYes,
+        repliesOther,
+        autoReplySent,
+        autoReplyFailed,
       },
       recipients,
     };
@@ -442,4 +508,28 @@ export async function loadCampaignForTenant(tenantId: string, id: string): Promi
   const campaign = await mysqlCampaignStore.getCampaign(id);
   if (!campaign || campaign.tenantId !== tenantId) return null;
   return campaign;
+}
+
+export async function updateCampaignAutoReply(
+  tenantId: string,
+  id: string,
+  autoReply: CampaignAutoReplyConfig,
+): Promise<boolean> {
+  await pool.query(
+    `UPDATE whatsapp_campaigns
+     SET auto_reply_enabled = ?, auto_reply_message = ?, auto_reply_keywords = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND tenant_id = ?`,
+    [
+      autoReply.enabled ? 1 : 0,
+      autoReply.message || null,
+      serializeCampaignYesKeywords(autoReply.keywords),
+      id,
+      tenantId,
+    ],
+  );
+  const [rows] = await pool.query(
+    "SELECT id FROM whatsapp_campaigns WHERE id = ? AND tenant_id = ? LIMIT 1",
+    [id, tenantId],
+  );
+  return campaignAutoReplySaveFound(asRows(rows)[0]);
 }

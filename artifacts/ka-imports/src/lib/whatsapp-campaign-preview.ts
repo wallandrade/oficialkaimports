@@ -8,6 +8,10 @@ export function campaignScheduleBlocked(preview: { valid: number } | null): bool
   return !preview || preview.valid < 1;
 }
 
+export function campaignAutoReplyChannelReady(instanceKey: string | null | undefined): boolean {
+  return String(instanceKey || "").trim() === "ka_bot";
+}
+
 export function campaignContactsMatch(
   left: CampaignPreviewContact[],
   right: CampaignPreviewContact[],

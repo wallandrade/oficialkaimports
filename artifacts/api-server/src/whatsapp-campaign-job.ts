@@ -1,4 +1,5 @@
 import { runWhatsappCampaignTick } from "./lib/whatsapp-campaign-store";
+import { runCampaignAutoReplyTick } from "./lib/whatsapp-campaign-reply";
 
 const TICK_MS = 15_000;
 
@@ -10,6 +11,10 @@ export function startWhatsappCampaignJob(): void {
     void runWhatsappCampaignTick()
       .catch(() => {
         console.warn("[WhatsApp disparo] ciclo falhou");
+      })
+      .then(() => runCampaignAutoReplyTick())
+      .catch(() => {
+        console.warn("[WhatsApp disparo] resposta automática falhou");
       })
       .finally(() => {
         ticking = false;

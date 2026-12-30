@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  campaignAutoReplyChannelReady,
   campaignContactsMatch,
   campaignPreviewPayload,
   campaignScheduleBlocked,
@@ -24,6 +25,12 @@ test("conferir lista reusa o arquivo carregado", () => {
     { fileName: "lista.xlsx", fileBase64: "abc" },
   );
   assert.deepEqual(campaignPreviewPayload("21980666452", null), { text: "21980666452" });
+});
+
+test("resposta automática só vale no Ka bot", () => {
+  assert.equal(campaignAutoReplyChannelReady("ka_bot"), true);
+  assert.equal(campaignAutoReplyChannelReady("main"), false);
+  assert.equal(campaignAutoReplyChannelReady("poly"), false);
 });
 
 test("a lista agendada precisa ser a mesma da prévia", () => {

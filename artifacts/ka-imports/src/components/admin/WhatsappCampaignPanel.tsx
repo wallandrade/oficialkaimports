@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
+  campaignAutoReplyChannelReady,
   campaignPreviewPayload,
   campaignScheduleBlocked,
   isCurrentPreviewRequest,
@@ -38,8 +39,44 @@ type Detail = {
     delayMaxSeconds: number;
     windowStart: string;
     windowEnd: string;
+    autoReplyEnabled: boolean;
+    autoReplyMessage: string;
+    autoReplyKeywords: string;
+    repliesYes: number;
+    repliesOther: number;
+    autoReplySent: number;
+    autoReplyFailed: number;
   };
-  recipients: Array<{ id: string; phone: string; name: string | null; status: string; lastError: string | null; sentAt: string | null }>;
+  recipients: Array<{
+    id: string;
+    phone: string;
+    name: string | null;
+    status: string;
+    lastError: string | null;
+    sentAt: string | null;
+    replyText: string | null;
+    replyKind: string | null;
+    autoReplyStatus: string | null;
+    autoReplyError: string | null;
+  }>;
+};
+
+const DEFAULT_YES_KEYWORDS = "sim, s, ss, quero, pode, manda, claro, quero sim, pode mandar, ok, 👍";
+
+const REPLY_KIND_LABEL: Record<string, string> = {
+  yes: "sim",
+  other: "outra",
+};
+
+const AUTO_REPLY_STATUS_LABEL: Record<string, string> = {
+  none: "—",
+  pending: "aguardando envio",
+  sending: "enviando",
+  sent: "enviada",
+  failed: "falhou",
+  skipped: "não enviada",
+  skipped_disabled: "aguardando ligar",
+  waiting_text: "aguardando texto",
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -102,6 +139,12 @@ export function WhatsappCampaignPanel() {
   const [windowStart, setWindowStart] = useState("08:00");
   const [windowEnd, setWindowEnd] = useState("20:00");
   const [failureThreshold, setFailureThreshold] = useState("5");
+  const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
+  const [autoReplyMessage, setAutoReplyMessage] = useState("");
+  const [autoReplyKeywords, setAutoReplyKeywords] = useState(DEFAULT_YES_KEYWORDS);
+  const [detailAutoReplyEnabled, setDetailAutoReplyEnabled] = useState(false);
+  const [detailAutoReplyMessage, setDetailAutoReplyMessage] = useState("");
+  const [detailAutoReplyKeywords, setDetailAutoReplyKeywords] = useState(DEFAULT_YES_KEYWORDS);
   const [testPhone, setTestPhone] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewSource, setPreviewSource] = useState<Record<string, unknown> | null>(null);
@@ -237,6 +280,9 @@ export function WhatsappCampaignPanel() {
           windowStart,
           windowEnd,
           consecutiveFailureThreshold: Number(failureThreshold),
+          autoReplyEnabled: campaignAutoReplyChannelReady(instanceKey) ? autoReplyEnabled : false,
+          autoReplyMessage,
+          autoReplyKeywords,
         }),
       });
       const json = await res.json() as { message?: string };
@@ -262,7 +308,38 @@ export function WhatsappCampaignPanel() {
       setError("Não foi possível abrir o disparo.");
       return;
     }
-    setDetail(await res.json() as Detail);
+    const json = await res.json() as Detail;
+    setDetail(json);
+    setDetailAutoReplyEnabled(Boolean(json.campaign.autoReplyEnabled));
+    setDetailAutoReplyMessage(json.campaign.autoReplyMessage || "");
+    setDetailAutoReplyKeywords(json.campaign.autoReplyKeywords || DEFAULT_YES_KEYWORDS);
+  }
+
+  async function saveAutoReply(id: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/admin/whatsapp/campaigns/${id}/auto-reply`, {
+        method: "PATCH",
+        headers: authHeaders(),
+        credentials: "include",
+        body: JSON.stringify({
+          autoReplyEnabled: detailAutoReplyEnabled,
+          autoReplyMessage: detailAutoReplyMessage,
+          autoReplyKeywords: detailAutoReplyKeywords,
+        }),
+      });
+      const json = await res.json() as Detail & { message?: string };
+      if (!res.ok) {
+        setError(json.message || "Não foi possível salvar a resposta automática.");
+        return;
+      }
+      setDetail(json);
+      setNotice("Resposta automática salva.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function mutate(id: string, action: "pause" | "resume" | "cancel") {
@@ -389,6 +466,43 @@ export function WhatsappCampaignPanel() {
           <span className="text-xs text-muted-foreground">{message.length}/4096</span>
         </label>
 
+        <div className="rounded-lg border border-border/60 p-3 space-y-3">
+          <h4 className="font-medium">Resposta automática</h4>
+          {campaignAutoReplyChannelReady(instanceKey) ? (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Se a pessoa responder com uma palavra de sim, o Ka bot manda o texto abaixo. Dá para preencher depois, mesmo com o disparo já agendado.
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={autoReplyEnabled} onChange={(e) => setAutoReplyEnabled(e.target.checked)} />
+                Ligar resposta automática
+              </label>
+              <label className="block text-sm">
+                Texto da resposta (use {"{nome}"} se quiser)
+                <textarea
+                  className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
+                  value={autoReplyMessage}
+                  maxLength={4096}
+                  onChange={(e) => setAutoReplyMessage(e.target.value)}
+                  placeholder="Cole aqui o link do grupo ou a segunda mensagem"
+                />
+              </label>
+              <label className="block text-sm">
+                Palavras que contam como sim
+                <input
+                  className="mt-1 w-full rounded-md border px-3 py-2"
+                  value={autoReplyKeywords}
+                  onChange={(e) => setAutoReplyKeywords(e.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <p className="text-sm text-amber-700">
+              A resposta automática só funciona no canal Ka bot. Troque o canal para ligar essa opção.
+            </p>
+          )}
+        </div>
+
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block text-sm">
             Início (Brasília)
@@ -475,6 +589,42 @@ export function WhatsappCampaignPanel() {
           </div>
           {detail.campaign.pauseReason ? <p className="text-sm text-amber-700">{detail.campaign.pauseReason}</p> : null}
           <p className="text-sm whitespace-pre-wrap">{detail.campaign.message}</p>
+          <p className="text-sm text-muted-foreground">
+            Respostas sim {detail.campaign.repliesYes || 0} · outras {detail.campaign.repliesOther || 0} · automáticas enviadas {detail.campaign.autoReplySent || 0} · falhas da automática {detail.campaign.autoReplyFailed || 0}
+          </p>
+          <div className="rounded-lg border border-border/60 p-3 space-y-3">
+            <h4 className="font-medium">Resposta automática</h4>
+            {campaignAutoReplyChannelReady(detail.campaign.instanceKey) ? (
+              <>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={detailAutoReplyEnabled} onChange={(e) => setDetailAutoReplyEnabled(e.target.checked)} />
+                  Ligar resposta automática
+                </label>
+                <label className="block text-sm">
+                  Texto da resposta (use {"{nome}"} se quiser)
+                  <textarea
+                    className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
+                    value={detailAutoReplyMessage}
+                    maxLength={4096}
+                    onChange={(e) => setDetailAutoReplyMessage(e.target.value)}
+                  />
+                </label>
+                <label className="block text-sm">
+                  Palavras que contam como sim
+                  <input
+                    className="mt-1 w-full rounded-md border px-3 py-2"
+                    value={detailAutoReplyKeywords}
+                    onChange={(e) => setDetailAutoReplyKeywords(e.target.value)}
+                  />
+                </label>
+                <Button type="button" disabled={busy} onClick={() => void saveAutoReply(detail.campaign.id)}>Salvar resposta automática</Button>
+              </>
+            ) : (
+              <p className="text-sm text-amber-700">
+                A resposta automática só funciona no canal Ka bot. Este disparo saiu por outro canal.
+              </p>
+            )}
+          </div>
           <div className="max-h-80 overflow-auto text-sm">
             <table className="w-full">
               <thead>
@@ -483,6 +633,8 @@ export function WhatsappCampaignPanel() {
                   <th>Nome</th>
                   <th>Status</th>
                   <th>Erro</th>
+                  <th>Resposta</th>
+                  <th>Automática</th>
                 </tr>
               </thead>
               <tbody>
@@ -492,6 +644,8 @@ export function WhatsappCampaignPanel() {
                     <td>{row.name || "—"}</td>
                     <td>{row.status}</td>
                     <td>{row.lastError || "—"}</td>
+                    <td>{row.replyText ? `${REPLY_KIND_LABEL[row.replyKind || ""] || row.replyKind}: ${row.replyText}` : "—"}</td>
+                    <td>{row.autoReplyStatus ? (AUTO_REPLY_STATUS_LABEL[row.autoReplyStatus] || row.autoReplyStatus) : "—"}{row.autoReplyError ? ` (${row.autoReplyError})` : ""}</td>
                   </tr>
                 ))}
               </tbody>

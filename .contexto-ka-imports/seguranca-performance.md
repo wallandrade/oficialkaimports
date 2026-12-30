@@ -1,12 +1,13 @@
 # Segurança e performance — KA Imports
 
-> **Última atualização:** 2026-12-29
+> **Última atualização:** 2026-12-30
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Webhook da resposta automática do disparo exige segredo | Sem `ZAPI_CAMPAIGN_WEBHOOK_SECRET` (mínimo 8) responde 503. Path ou header `x-zapi-campaign-webhook-secret` comparam em tempo constante. Log de falha leva `***` + 4 dígitos, sem texto e sem token | Inbound de atendimento e o token `N8N_WHATSAPP_SUPPORT_TOKEN` |
 | 2026-12-29 | Log do disparo agendado mascara o telefone | Falha de envio e de teste levam `phoneMask` `***` + 4 dígitos, sem texto e sem token. Credencial do Ka bot só no ambiente | A lista do admin autenticado ainda mostra o número, porque o dono precisa conferir o resultado |
 | 2026-11-28 | Tela de senha do site sem widget por cima | Prova social e relâmpago não montam em “Acesso Restrito” nem antes da resposta de `GET /api/is-protected`. O draw da visita única não sai nessa tela. A senha continua só no POST de verificação | Falha da consulta ainda abre a vitrine. A senha não é devolvida no GET |
 | 2026-11-28 | Ligar a liberação não abre a loja no meio do save | A data e a mensagem são gravadas antes de `site_release_enabled` = `1`. Desligar continua gravando o `0` primeiro | `decideSiteProtection`. Quem já entrou na sessão |
@@ -57,6 +58,7 @@
 - **Checkout token**: `CHECKOUT_TOKEN_SECRET` é obrigatório no boot (`readCheckoutTokenSecret` em `app.ts`). Vazio interrompe a inicialização. Não há segredo literal no código. A flag `SECURITY_REQUIRE_CHECKOUT_TOKEN_SECRET` não existe mais.
 - **Admin na query**: `getTokenFromRequest` só aceita `?token=` se `ADMIN_ALLOW_QUERY_TOKEN=true`. O padrão é `false`. Bearer e cookie `admin_session` continuam.
 - **Atendimento WhatsApp**: o token entra em `x-whatsapp-support-token`. A query só vale com `WHATSAPP_WEBHOOK_ALLOW_QUERY_TOKEN` (padrão `true`, porque a Z-API não manda esse header).
+- **Resposta automática do disparo**: `ZAPI_CAMPAIGN_WEBHOOK_SECRET` no path `/api/whatsapp/campaigns/inbound/:secret` ou no header `x-zapi-campaign-webhook-secret`. Sem o env, 503. Comparação em tempo constante. Não usa o token de atendimento.
 - **Admin login rate limit**: tentativas/janela/bloqueio configuráveis.
 - **Cookies admin**: SameSite/Secure sensíveis a produção (`none`+`secure` típico cross-site FE/API).
 - **Erros 500**: menos detalhes em produção. O handler global (`app.ts`) não devolve `stack` nem `err.message` cru. `res.json` passa por `sanitizeHttpBody`. `Date` de coluna sai como ISO, igual ao `JSON.stringify`.
