@@ -6,7 +6,9 @@ import {
   CAMPAIGN_REPLY_WINDOW_MS,
   campaignAutoReplyCanReserve,
   campaignAutoReplyDelayMs,
+  campaignAutoReplyInstanceId,
   campaignAutoReplyReserved,
+  campaignAutoReplySupported,
   campaignPhoneVariants,
   campaignReplySnippet,
   classifyCampaignReply,
@@ -18,6 +20,11 @@ import {
   type CampaignReplyCandidate,
   type CampaignReplyKind,
 } from "./whatsapp-campaign-reply-core";
+import {
+  campaignConnectionRetryAt,
+  checkCampaignInstanceConnection,
+  type CampaignConnectionCheck,
+} from "./whatsapp-campaign-channel";
 
 export type CampaignReplyRow = {
   id: string;
@@ -43,6 +50,7 @@ export type CampaignReplyStore = {
   updateReplyMeta(row: Pick<CampaignReplyRow, "id" | "inboundMessageId" | "replyText" | "replyKind" | "repliedAt">): Promise<void>;
   reserveAutoReply(id: string, status: CampaignAutoReplyStatus, sendAfter: number | null): Promise<boolean>;
   releaseClaimToWait(id: string, status: "skipped_disabled" | "waiting_text"): Promise<void>;
+  releaseClaimToPending(id: string, sendAfter: number): Promise<void>;
   listDueAutoReplies(now: number, limit: number): Promise<CampaignReplyRow[]>;
   claimAutoReply(id: string): Promise<CampaignReplyRow | null>;
   markAutoReplySent(id: string, now: number): Promise<void>;
@@ -82,28 +90,61 @@ async function productionSend(): Promise<CampaignReplySend> {
   return mod.sendCampaignAutoReply;
 }
 
+export type CampaignInboundResult = {
+  recorded: boolean;
+  queued: boolean;
+  ignore: string | null;
+  yesAutoReply: boolean;
+};
+
+function inboundResult(
+  recorded: boolean,
+  queued: boolean,
+  ignore: string | null,
+  yesAutoReply = false,
+): CampaignInboundResult {
+  return { recorded, queued, ignore, yesAutoReply };
+}
+
+function yesShouldSuppressSupport(input: {
+  kind: CampaignReplyKind;
+  autoReplyEnabled: boolean;
+  instanceKey: string;
+}): boolean {
+  return input.kind === "yes" && input.autoReplyEnabled && campaignAutoReplySupported(input.instanceKey);
+}
+
 export async function handleCampaignInbound(input: {
   body: unknown;
   store?: CampaignReplyStore;
   now?: number;
   random?: () => number;
   expectedInstanceId?: string | null;
-}): Promise<{ recorded: boolean; queued: boolean; ignore: string | null }> {
+  instanceKey?: CampaignInstanceKey;
+}): Promise<CampaignInboundResult> {
+  const instanceKey = input.instanceKey || "ka_bot";
   const store = input.store ?? await productionStore();
   const now = input.now ?? Date.now();
   const parsed = parseCampaignInbound(
     input.body,
-    input.expectedInstanceId ?? process.env.ZAPI_KA_BOT_INSTANCE_ID,
+    input.expectedInstanceId ?? campaignAutoReplyInstanceId(instanceKey),
   );
-  if (parsed.ignore) return { recorded: false, queued: false, ignore: parsed.ignore };
+  if (parsed.ignore) return inboundResult(false, false, parsed.ignore);
   if (parsed.messageId) {
     const seen = await store.findReplyByMessageId(parsed.messageId);
-    if (seen) return { recorded: true, queued: false, ignore: "duplicate" };
+    if (seen) {
+      const payload = await store.loadAutoReplyPayload(seen.campaignId, seen.recipientId);
+      return inboundResult(true, false, "duplicate", yesShouldSuppressSupport({
+        kind: seen.replyKind,
+        autoReplyEnabled: Boolean(payload?.enabled),
+        instanceKey: payload?.instanceKey || instanceKey,
+      }));
+    }
   }
   const variants = campaignPhoneVariants(parsed.phone);
-  const candidates = await store.findSentCandidates(variants, now - 7 * 24 * 60 * 60 * 1000, "ka_bot");
-  const picked = pickCampaignForReply(candidates, parsed.phone, now, "ka_bot");
-  if (!picked) return { recorded: false, queued: false, ignore: "no_campaign" };
+  const candidates = await store.findSentCandidates(variants, now - 7 * 24 * 60 * 60 * 1000, instanceKey);
+  const picked = pickCampaignForReply(candidates, parsed.phone, now, instanceKey);
+  if (!picked) return inboundResult(false, false, "no_campaign");
 
   const kind = classifyCampaignReply(parsed.text, picked.autoReplyKeywords);
   const snippet = campaignReplySnippet(parsed.text);
@@ -136,10 +177,19 @@ export async function handleCampaignInbound(input: {
       const promoted = kind === "yes"
         ? await promoteWaitingYesIfReady(store, picked.campaignId, picked.recipientId, now, input.random)
         : false;
-      return { recorded: true, queued: waitStatus === "pending" || promoted, ignore: null };
+      return inboundResult(
+        true,
+        waitStatus === "pending" || promoted,
+        null,
+        yesShouldSuppressSupport({
+          kind,
+          autoReplyEnabled: picked.autoReplyEnabled,
+          instanceKey: picked.instanceKey,
+        }),
+      );
     }
     existing = await store.findReplyByRecipient(picked.campaignId, picked.recipientId);
-    if (!existing) return { recorded: true, queued: false, ignore: "duplicate" };
+    if (!existing) return inboundResult(true, false, "duplicate");
   }
 
   const keepYes = existing.replyKind === "yes" || kind === "yes";
@@ -171,7 +221,16 @@ export async function handleCampaignInbound(input: {
     const promoted = await promoteWaitingYesIfReady(store, picked.campaignId, picked.recipientId, now, input.random);
     queued = queued || promoted;
   }
-  return { recorded: true, queued, ignore: null };
+  return inboundResult(
+    true,
+    queued,
+    null,
+    yesShouldSuppressSupport({
+      kind: keepYes ? "yes" : kind,
+      autoReplyEnabled: picked.autoReplyEnabled,
+      instanceKey: picked.instanceKey,
+    }) && kind === "yes",
+  );
 }
 
 async function promoteWaitingYesIfReady(
@@ -192,10 +251,15 @@ export async function processDueCampaignAutoReplies(input: {
   store?: CampaignReplyStore;
   send?: CampaignReplySend;
   now?: number;
+  connectionCheck?: CampaignConnectionCheck;
 } = {}): Promise<number> {
   const store = input.store ?? await productionStore();
   const send = input.send ?? await productionSend();
   const now = input.now ?? Date.now();
+  const connectionCheck = input.connectionCheck
+    ?? (input.send
+      ? async () => ({ state: "connected" as const })
+      : (instance: CampaignInstanceKey) => checkCampaignInstanceConnection(instance));
   await store.failStaleAutoReplySending(now - CAMPAIGN_AUTO_REPLY_STALE_MS);
   const due = await store.listDueAutoReplies(now, 20);
   let sentCount = 0;
@@ -209,6 +273,11 @@ export async function processDueCampaignAutoReplies(input: {
     }
     if (!payload.message.trim()) {
       await store.releaseClaimToWait(claimed.id, "waiting_text");
+      continue;
+    }
+    const connection = await connectionCheck(payload.instanceKey);
+    if (connection.state !== "connected") {
+      await store.releaseClaimToPending(claimed.id, campaignConnectionRetryAt(now));
       continue;
     }
     const rendered = renderCampaignMessage(payload.message, payload.name);

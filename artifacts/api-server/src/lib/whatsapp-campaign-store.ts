@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import { pool } from "@workspace/db";
 import { sendZapiMessage } from "./zapi-send";
+import { checkCampaignInstanceConnection } from "./whatsapp-campaign-channel";
 import { maskWhatsappPhone } from "./whatsapp-outbound-policy";
 import {
   campaignInstanceKey,
@@ -243,7 +244,13 @@ async function sendCampaignMessage(input: {
 
 export async function runWhatsappCampaignTick(now = Date.now()): Promise<void> {
   try {
-    await runCampaignTick(mysqlCampaignStore, sendCampaignMessage, now);
+    await runCampaignTick(
+      mysqlCampaignStore,
+      sendCampaignMessage,
+      now,
+      Math.random,
+      (instance) => checkCampaignInstanceConnection(instance),
+    );
   } catch (err) {
     if (missingTable(err)) return;
     throw err;
@@ -255,6 +262,13 @@ export async function sendCampaignTest(input: {
   phone: string;
   message: string;
 }): Promise<CampaignSendOutcome> {
+  const connection = await checkCampaignInstanceConnection(input.instance);
+  if (connection.state === "disconnected") {
+    return { ok: false, error: "whatsapp_desconectado" };
+  }
+  if (connection.state !== "connected") {
+    return { ok: false, error: "status_indisponivel" };
+  }
   return sendCampaignMessage(input);
 }
 

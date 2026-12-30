@@ -393,7 +393,7 @@ export function WhatsappCampaignPanel() {
         </label>
         {selectedChannel && !selectedChannel.ready ? (
           <p className="text-sm text-amber-700">
-            Preencha no servidor `ZAPI_KA_BOT_INSTANCE_ID`, `ZAPI_KA_BOT_TOKEN` e `ZAPI_KA_BOT_CLIENT_TOKEN` (ou `ZAPI_CLIENT_TOKEN`) para o Ka bot.
+            O canal escolhido ainda não tem credencial da Z-API no servidor.
           </p>
         ) : null}
 
@@ -471,7 +471,7 @@ export function WhatsappCampaignPanel() {
           {campaignAutoReplyChannelReady(instanceKey) ? (
             <>
               <p className="text-sm text-muted-foreground">
-                Se a pessoa responder com uma palavra de sim, o Ka bot manda o texto abaixo. Dá para preencher depois, mesmo com o disparo já agendado.
+                Se a pessoa responder com uma palavra de sim, o canal escolhido manda o texto abaixo. Dá para preencher depois, mesmo com o disparo já agendado.
               </p>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={autoReplyEnabled} onChange={(e) => setAutoReplyEnabled(e.target.checked)} />
@@ -498,7 +498,7 @@ export function WhatsappCampaignPanel() {
             </>
           ) : (
             <p className="text-sm text-amber-700">
-              A resposta automática só funciona no canal Ka bot. Troque o canal para ligar essa opção.
+              A resposta automática funciona no Ka bot e no canal Principal. Troque o canal para ligar essa opção.
             </p>
           )}
         </div>
@@ -621,7 +621,7 @@ export function WhatsappCampaignPanel() {
               </>
             ) : (
               <p className="text-sm text-amber-700">
-                A resposta automática só funciona no canal Ka bot. Este disparo saiu por outro canal.
+                A resposta automática funciona no Ka bot e no canal Principal. Este disparo saiu por outro canal.
               </p>
             )}
           </div>

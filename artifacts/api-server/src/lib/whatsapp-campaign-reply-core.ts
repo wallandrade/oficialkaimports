@@ -361,7 +361,17 @@ export function campaignAutoReplyDelayMs(random: () => number = Math.random): nu
 }
 
 export function campaignAutoReplySupported(instanceKey: string | null | undefined): boolean {
-  return String(instanceKey || "").trim() === "ka_bot";
+  const key = String(instanceKey || "").trim();
+  return key === "ka_bot" || key === "main";
+}
+
+export function campaignAutoReplyInstanceId(
+  instanceKey: CampaignInstanceKey,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (instanceKey === "main") return String(env.ZAPI_MAIN_INSTANCE_ID || "").trim();
+  if (instanceKey === "poly") return String(env.ZAPI_POLY_INSTANCE_ID || "").trim();
+  return String(env.ZAPI_KA_BOT_INSTANCE_ID || "").trim();
 }
 
 export function campaignAutoReplyReserved(status: string | null | undefined): boolean {

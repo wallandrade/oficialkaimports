@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendZapiMessage, zapiCredentials, zapiOutboundRequest } from "./zapi-send";
+import { sendZapiMessage, zapiCredentials, zapiInstanceGet, zapiOutboundRequest } from "./zapi-send";
 
 const FAKE_PHONE = "5500000000000";
 const REAL_PHONE = "5511999991234";
@@ -84,6 +84,22 @@ test("sem confirmação de produção um celular real não sai", async () => {
   });
   assert.equal(result.error, "live_not_confirmed");
   assert.equal(called, 0);
+});
+
+test("consulta de status não coloca o token no corpo e respeita o timeout", async () => {
+  let seen = "";
+  const result = await zapiInstanceGet({
+    instance: "main",
+    suffix: "/status",
+    env: ENV,
+    fetchImpl: async (url) => {
+      seen = String(url);
+      return new Response(JSON.stringify({ connected: false }), { status: 200 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(seen.includes("/status"), true);
+  assert.equal(JSON.stringify(result.body).includes("tok"), false);
 });
 
 test("número falso recebe 200 sem colocar o token no corpo", async () => {

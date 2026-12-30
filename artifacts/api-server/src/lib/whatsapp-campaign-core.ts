@@ -372,6 +372,57 @@ export function randomDelayMs(minSeconds: number, maxSeconds: number, random: ()
   return pick * 1000;
 }
 
+export const CAMPAIGN_KA_BOT_PHONE = "5521980666452";
+export const CAMPAIGN_MAIN_PHONE = "5535992119139";
+export const CAMPAIGN_DISCONNECTED_PAUSE =
+  "Pausado: o WhatsApp deste canal está desconectado na Z-API. Reconecte o número e retome o disparo. Os destinatários continuam pendentes.";
+export const CAMPAIGN_CONNECTION_RETRY_MS = 15_000;
+
+/** Celular com ou sem o 9 depois do DDD vira a forma com 9. Fixo de 12 dígitos permanece. */
+export function canonicalCampaignMobilePhone(raw: unknown): string | null {
+  const digits = String(raw ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  if (!digits) return null;
+  const withCountry = digits.startsWith("55")
+    ? digits
+    : (digits.length === 10 || digits.length === 11 ? `55${digits}` : "");
+  const normalized = normalizeCampaignPhone(withCountry || digits);
+  if (!normalized.ok) return null;
+  const phone = normalized.phone;
+  if (phone.length === 12 && phone.startsWith("55")) {
+    const firstLocal = phone.charAt(4);
+    if (firstLocal >= "6" && firstLocal <= "9") return `${phone.slice(0, 4)}9${phone.slice(4)}`;
+  }
+  return phone;
+}
+
+export function campaignPhonesEquivalent(left: unknown, right: unknown): boolean {
+  const a = canonicalCampaignMobilePhone(left);
+  const b = canonicalCampaignMobilePhone(right);
+  return Boolean(a && b && a === b);
+}
+
+export function formatCampaignChannelPhone(raw: unknown): string | null {
+  const phone = canonicalCampaignMobilePhone(raw);
+  if (!phone) return null;
+  const local = phone.startsWith("55") ? phone.slice(2) : phone;
+  if (local.length === 11) return `${local.slice(0, 2)} ${local.slice(2, 7)}-${local.slice(7)}`;
+  if (local.length === 10) return `${local.slice(0, 2)} ${local.slice(2, 6)}-${local.slice(6)}`;
+  return local;
+}
+
+export function campaignChannelLabel(instanceKey: CampaignInstanceKey, phoneRaw?: unknown): string {
+  const formatted = formatCampaignChannelPhone(phoneRaw);
+  if (instanceKey === "ka_bot") return formatted ? `Ka bot (${formatted})` : "Ka bot";
+  if (instanceKey === "main") return formatted ? `Principal (${formatted})` : "Principal";
+  return formatted ? `Poly (${formatted})` : "Poly";
+}
+
+export function campaignFallbackPhone(instanceKey: CampaignInstanceKey): string | null {
+  if (instanceKey === "ka_bot") return CAMPAIGN_KA_BOT_PHONE;
+  if (instanceKey === "main") return CAMPAIGN_MAIN_PHONE;
+  return null;
+}
+
 export function campaignStatusLabel(status: string): string {
   if (status === "scheduled") return "agendado";
   if (status === "sending") return "enviando";

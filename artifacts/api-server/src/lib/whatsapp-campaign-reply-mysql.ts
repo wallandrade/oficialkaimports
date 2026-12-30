@@ -192,6 +192,17 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
       [status, id],
     );
   },
+  async releaseClaimToPending(id, sendAfter) {
+    await pool.query(
+      `UPDATE whatsapp_campaign_replies
+       SET auto_reply_status = 'pending',
+           send_after = FROM_UNIXTIME(? / 1000),
+           auto_reply_error = NULL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND auto_reply_status = 'sending'`,
+      [sendAfter, id],
+    );
+  },
   async listWaitingYesReplies(campaignId, sinceMs) {
     const [rows] = await pool.query(
       `SELECT p.*,

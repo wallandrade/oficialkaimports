@@ -22,6 +22,7 @@ import {
   handleGroupModeration,
   isGroupModerationCandidate,
 } from "./whatsapp-group-moderation";
+import { handleMainCampaignSupportHook } from "./whatsapp-campaign-support-hook";
 
 const SESSION_MS = 60 * 1000;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -484,13 +485,24 @@ export async function handleWhatsappSupportInbound(rawBody: unknown, token: stri
   if (truthy(body.fromMe) || truthy(body.isGroup) || truthy(body.isNewsletter)) return { status: 200 };
   if (inboundTypeShouldIgnore(body.type)) return { status: 200 };
 
+  const polyId = await readPolyInstanceId(auth.tenantId);
+  const secondInstance = instanceMatchesPoly(body.instanceId, polyId);
+  try {
+    const campaign = await handleMainCampaignSupportHook({
+      body,
+      tenantId: auth.tenantId,
+      polyInstanceId: polyId,
+    });
+    if (campaign.suppressSupport) return { status: 200 };
+  } catch {
+    console.warn("[WhatsApp disparo] inbound", { outcome: "support_hook_failed" });
+  }
+
   const phone = normalizeWhatsappPhone(body.phone);
   if (!phone) return { status: 200 };
   if ((await ignorePhones(auth.tenantId)).has(phone)) return { status: 200 };
 
   const limit = rateLimit(phone);
-  const polyId = await readPolyInstanceId(auth.tenantId);
-  const secondInstance = instanceMatchesPoly(body.instanceId, polyId);
   if (limit === "silence") return { status: 200 };
   if (limit === "warn") {
     await sendText({

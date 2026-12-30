@@ -1,6 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { getAdminScope, requireAdminAuth, requireStoreWideAdmin } from "./admin-auth";
 import { zapiInstanceReady } from "../lib/zapi-send";
+import { campaignChannelList, checkCampaignInstanceConnection } from "../lib/whatsapp-campaign-channel";
 import { maskWhatsappPhone } from "../lib/whatsapp-outbound-policy";
 import {
   CAMPAIGN_MESSAGE_MAX,
@@ -47,27 +48,16 @@ function denyIfUnavailable(req: Request, res: Response): { tenantId: string; use
   return { tenantId, username: String(scope?.username || "") };
 }
 
-function channelList() {
-  return [
-    {
-      key: "ka_bot",
-      label: "Ka bot (21 98066-6452)",
-      ready: zapiInstanceReady("ka_bot"),
-      isDefault: true,
-    },
-    {
-      key: "main",
-      label: "Principal",
-      ready: zapiInstanceReady("main"),
-      isDefault: false,
-    },
-    {
-      key: "poly",
-      label: "Poly",
-      ready: zapiInstanceReady("poly"),
-      isDefault: false,
-    },
-  ];
+async function channelList() {
+  try {
+    return await campaignChannelList();
+  } catch {
+    return [
+      { key: "ka_bot" as const, label: "Ka bot (21 98066-6452)", ready: zapiInstanceReady("ka_bot"), isDefault: true },
+      { key: "main" as const, label: "Principal (35 99211-9139)", ready: zapiInstanceReady("main"), isDefault: false },
+      { key: "poly" as const, label: "Poly", ready: zapiInstanceReady("poly"), isDefault: false },
+    ];
+  }
 }
 
 function submittedContacts(body: Record<string, unknown>): CampaignContactInput[] {
@@ -101,7 +91,7 @@ router.get("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin,
   try {
     const campaigns = await listCampaigns(scope.tenantId);
     res.set("Cache-Control", "no-store");
-    res.json({ campaigns, channels: channelList() });
+    res.json({ campaigns, channels: await channelList() });
   } catch {
     console.warn("[WhatsApp disparo] lista falhou");
     res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível ler os disparos." });
@@ -157,11 +147,32 @@ router.post("/admin/whatsapp/campaigns/test", requireAdminAuth, requireStoreWide
     res.status(503).json({ error: "ZAPI_NOT_CONFIGURED", message: "O canal escolhido ainda não tem credencial da Z-API." });
     return;
   }
+  const connection = await checkCampaignInstanceConnection(instance);
+  if (connection.state === "disconnected") {
+    res.status(503).json({
+      error: "WHATSAPP_DISCONNECTED",
+      message: "O WhatsApp deste canal está desconectado na Z-API. Reconecte o número e tente de novo.",
+    });
+    return;
+  }
+  if (connection.state !== "connected") {
+    res.status(503).json({
+      error: "ZAPI_STATUS_UNAVAILABLE",
+      message: "Não foi possível confirmar se o WhatsApp deste canal está conectado. Tente de novo em instantes.",
+    });
+    return;
+  }
   const rendered = renderCampaignMessage(message, String(body.name || ""));
   const sent = await sendCampaignTest({ instance, phone: phone.phone, message: rendered });
   if (!sent.ok) {
     console.warn("[WhatsApp disparo] teste falhou", { instance, phoneMask: maskWhatsappPhone(phone.phone), error: sent.error });
-    res.status(502).json({ error: "SEND_FAILED", message: "A Z-API não aceitou o envio de teste." });
+    const disconnected = sent.error === "whatsapp_desconectado";
+    res.status(disconnected ? 503 : 502).json({
+      error: disconnected ? "WHATSAPP_DISCONNECTED" : "SEND_FAILED",
+      message: disconnected
+        ? "O WhatsApp deste canal está desconectado na Z-API. Reconecte o número e tente de novo."
+        : "A Z-API não aceitou o envio de teste.",
+    });
     return;
   }
   res.json({ ok: true });
@@ -325,8 +336,8 @@ router.patch("/admin/whatsapp/campaigns/:id/auto-reply", requireAdminAuth, requi
   }
   if (autoReply.enabled && !campaignAutoReplySupported(current.instanceKey)) {
     res.status(400).json({
-      error: "AUTO_REPLY_KA_BOT_ONLY",
-      message: "A resposta automática só funciona no canal Ka bot.",
+      error: "AUTO_REPLY_CHANNEL",
+      message: "A resposta automática funciona no Ka bot e no canal Principal.",
     });
     return;
   }

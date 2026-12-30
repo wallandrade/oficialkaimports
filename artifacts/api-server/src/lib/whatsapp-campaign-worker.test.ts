@@ -180,6 +180,54 @@ test("reinício não reenvia número já marcado nem o que ficou em sending", as
   assert.equal(store.sends.includes("5511988887777"), false);
 });
 
+test("instância desconectada pausa e deixa o destinatário pendente", async () => {
+  const store = new MemoryCampaignStore();
+  seed(store, { delayMinSeconds: 0, delayMaxSeconds: 0 });
+  const send = async (input: { phone: string }): Promise<CampaignSendOutcome> => {
+    store.sends.push(input.phone);
+    return { ok: true };
+  };
+  const result = await processCampaign(
+    "c1",
+    store,
+    send,
+    at("2026-12-30T09:00"),
+    () => 0,
+    async () => ({ state: "disconnected" }),
+  );
+  assert.equal(result, "paused");
+  assert.equal(store.sends.length, 0);
+  assert.equal(store.recipients.every((row) => row.status === "pending"), true);
+  const campaign = await store.getCampaign("c1");
+  assert.equal(campaign?.status, "paused");
+  assert.match(String(campaign?.pauseReason || ""), /desconectado/);
+});
+
+test("falha transitória do status não pausa nem marca enviado", async () => {
+  const store = new MemoryCampaignStore();
+  seed(store, { delayMinSeconds: 0, delayMaxSeconds: 0 });
+  const send = async (input: { phone: string }): Promise<CampaignSendOutcome> => {
+    store.sends.push(input.phone);
+    return { ok: true };
+  };
+  const now = at("2026-12-30T09:00");
+  const result = await processCampaign(
+    "c1",
+    store,
+    send,
+    now,
+    () => 0,
+    async () => ({ state: "unknown", error: "timeout" }),
+  );
+  assert.equal(result, "waiting");
+  assert.equal(store.sends.length, 0);
+  assert.equal(store.recipients.every((row) => row.status === "pending"), true);
+  const campaign = await store.getCampaign("c1");
+  assert.equal(campaign?.status, "sending");
+  assert.equal(campaign?.pauseReason, null);
+  assert.equal(campaign?.nextSendAt, now + 15_000);
+});
+
 test("lote espera o intervalo antes da próxima leva", async () => {
   const store = new MemoryCampaignStore();
   seed(store, { batchSize: 1, batchIntervalMinutes: 60, delayMinSeconds: 0, delayMaxSeconds: 0 });
