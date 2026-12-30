@@ -4,6 +4,8 @@ import {
   campaignBodyHasSource,
   campaignContactsMatch,
   campaignFeatureEnabled,
+  campaignPhonesEquivalent,
+  formatCampaignChannelPhone,
   parseCampaignSource,
   isInsideSendWindow,
   nextWindowOpen,
@@ -86,4 +88,12 @@ test("agendar recusa lista diferente da conferida", () => {
 test("tenant_fh-imports fica de fora da função", () => {
   assert.equal(campaignFeatureEnabled("tenant_loja1"), true);
   assert.equal(campaignFeatureEnabled("tenant_fh-imports"), false);
+});
+
+test("telefone do canal aceita com e sem o 9 e mostra a forma com 9", () => {
+  assert.equal(formatCampaignChannelPhone("553592119139"), "35 99211-9139");
+  assert.equal(formatCampaignChannelPhone("5535992119139"), "35 99211-9139");
+  assert.equal(formatCampaignChannelPhone("3592119139"), "35 99211-9139");
+  assert.equal(campaignPhonesEquivalent("553592119139", "5535992119139"), true);
+  assert.equal(campaignPhonesEquivalent("553592119139", "5521980666452"), false);
 });

@@ -123,6 +123,61 @@ function zapiAccepted(status: number, raw: string): boolean {
   return true;
 }
 
+export type ZapiGetResult = {
+  ok: boolean;
+  status: number;
+  body: unknown;
+  error?: string;
+};
+
+export async function zapiInstanceGet(input: {
+  instance: WhatsappInstanceKey;
+  suffix: "/status" | "/device";
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+}): Promise<ZapiGetResult> {
+  const env = input.env ?? process.env;
+  if (zapiDryRun(env)) {
+    if (input.suffix === "/status") return { ok: true, status: 0, body: { connected: true, dryRun: true } };
+    return { ok: true, status: 0, body: {} };
+  }
+  const creds = zapiCredentials(input.instance, env);
+  if (!creds) return { ok: false, status: 0, body: null, error: "zapi_not_configured" };
+  const timeoutMs = Math.max(200, Math.min(input.timeoutMs ?? 2_000, 8_000));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `${ZAPI_HOST}/instances/${encodeURIComponent(creds.instanceId)}/token/${encodeURIComponent(creds.token)}${input.suffix}`;
+    const response = await (input.fetchImpl ?? fetch)(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "Client-Token": creds.clientToken,
+      },
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let body: unknown = null;
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw) as unknown;
+      } catch {
+        body = null;
+      }
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return { ok: false, status: response.status, body, error: `http_${response.status || 0}` };
+    }
+    return { ok: true, status: response.status, body };
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === "AbortError";
+    return { ok: false, status: 0, body: null, error: aborted ? "timeout" : "request_failed" };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function sendZapiMessage(input: ZapiSendInput): Promise<ZapiSendResult> {
   const env = input.env ?? process.env;
   const request = zapiOutboundRequest(input);

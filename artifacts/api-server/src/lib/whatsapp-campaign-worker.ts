@@ -11,6 +11,11 @@ import {
   type CampaignRecipientStatus,
   type CampaignStatus,
 } from "./whatsapp-campaign-core";
+import {
+  campaignConnectionRetryAt,
+  campaignDisconnectedPauseReason,
+  type CampaignConnectionCheck,
+} from "./whatsapp-campaign-channel";
 
 export type CampaignRecord = {
   id: string;
@@ -121,6 +126,7 @@ export async function processCampaign(
   send: (input: { instance: CampaignInstanceKey; phone: string; message: string }) => Promise<CampaignSendOutcome>,
   now: number,
   random: () => number = Math.random,
+  connectionCheck?: CampaignConnectionCheck,
 ): Promise<CampaignTickResult> {
   const locked = await store.lockCampaign(campaignId);
   if (!locked) return "locked";
@@ -172,6 +178,21 @@ export async function processCampaign(
     if (campaign.batchStartedAt == null || now >= campaign.batchStartedAt + intervalMs) {
       campaign.batchStartedAt = now;
       campaign.batchSentCount = 0;
+    }
+
+    if (connectionCheck) {
+      const connection = await connectionCheck(campaign.instanceKey);
+      if (connection.state === "disconnected") {
+        campaign.status = "paused";
+        campaign.pauseReason = campaignDisconnectedPauseReason();
+        await store.saveCampaign(campaign);
+        return "paused";
+      }
+      if (connection.state !== "connected") {
+        campaign.nextSendAt = campaignConnectionRetryAt(now);
+        await store.saveCampaign(campaign);
+        return "waiting";
+      }
     }
 
     const recipient = await store.claimNextRecipient(campaign.id);
@@ -228,12 +249,13 @@ export async function runCampaignTick(
   send: (input: { instance: CampaignInstanceKey; phone: string; message: string }) => Promise<CampaignSendOutcome>,
   now: number,
   random: () => number = Math.random,
+  connectionCheck?: CampaignConnectionCheck,
 ): Promise<void> {
   const campaigns = await store.listRunnable(now);
   const busyInstances = new Set<string>();
   for (const campaign of campaigns) {
     if (busyInstances.has(campaign.instanceKey)) continue;
-    const result = await processCampaign(campaign.id, store, send, now, random);
+    const result = await processCampaign(campaign.id, store, send, now, random, connectionCheck);
     if (result === "sent" || result === "failed" || result === "paused") {
       busyInstances.add(campaign.instanceKey);
     }

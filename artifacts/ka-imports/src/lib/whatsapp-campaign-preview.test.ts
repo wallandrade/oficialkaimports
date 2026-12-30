@@ -27,9 +27,9 @@ test("conferir lista reusa o arquivo carregado", () => {
   assert.deepEqual(campaignPreviewPayload("21980666452", null), { text: "21980666452" });
 });
 
-test("resposta automática só vale no Ka bot", () => {
+test("resposta automática vale no Ka bot e no Principal", () => {
   assert.equal(campaignAutoReplyChannelReady("ka_bot"), true);
-  assert.equal(campaignAutoReplyChannelReady("main"), false);
+  assert.equal(campaignAutoReplyChannelReady("main"), true);
   assert.equal(campaignAutoReplyChannelReady("poly"), false);
 });
 

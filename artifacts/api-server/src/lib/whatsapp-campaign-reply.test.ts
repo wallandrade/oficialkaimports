@@ -21,12 +21,16 @@ import {
 class MemoryReplyStore implements CampaignReplyStore {
   candidates: CampaignReplyCandidate[] = [];
   replies: CampaignReplyRow[] = [];
-  payloads = new Map<string, { instanceKey: "ka_bot"; phone: string; name: string | null; enabled: boolean; message: string }>();
+  payloads = new Map<string, { instanceKey: "ka_bot" | "main" | "poly"; phone: string; name: string | null; enabled: boolean; message: string }>();
   sends: Array<{ phone: string; message: string }> = [];
   raceInsertOther = false;
 
-  async findSentCandidates(phoneVariants: string[], sinceMs: number): Promise<CampaignReplyCandidate[]> {
-    return this.candidates.filter((item) => phoneVariants.includes(item.phone) && item.sentAt >= sinceMs);
+  async findSentCandidates(phoneVariants: string[], sinceMs: number, instanceKey?: string): Promise<CampaignReplyCandidate[]> {
+    return this.candidates.filter((item) => (
+      phoneVariants.includes(item.phone)
+      && item.sentAt >= sinceMs
+      && (!instanceKey || item.instanceKey === instanceKey)
+    ));
   }
   async findReplyByMessageId(messageId: string): Promise<CampaignReplyRow | null> {
     return this.replies.find((item) => item.inboundMessageId === messageId) || null;
@@ -80,6 +84,13 @@ class MemoryReplyStore implements CampaignReplyStore {
     if (!row || row.autoReplyStatus !== "sending") return;
     row.autoReplyStatus = status;
     row.sendAfter = null;
+    row.autoReplyError = null;
+  }
+  async releaseClaimToPending(id: string, sendAfter: number): Promise<void> {
+    const row = this.replies.find((item) => item.id === id);
+    if (!row || row.autoReplyStatus !== "sending") return;
+    row.autoReplyStatus = "pending";
+    row.sendAfter = sendAfter;
     row.autoReplyError = null;
   }
   async listDueAutoReplies(now: number): Promise<CampaignReplyRow[]> {
@@ -433,11 +444,114 @@ test("sim gravado com texto vazio sobe se o texto já foi salvo no meio do webho
   assert.equal(store.replies[0]?.autoReplyStatus, "pending");
 });
 
+test("sim no canal Principal grava e pede para o atendimento não responder", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  store.candidates.push({
+    campaignId: "camp-main",
+    recipientId: "rec-main",
+    tenantId: "tenant_loja1",
+    phone: "5535992119139",
+    name: "Ana",
+    instanceKey: "main",
+    sentAt: now - 60_000,
+    autoReplyEnabled: true,
+    autoReplyMessage: "Link {nome}",
+    autoReplyKeywords: [...DEFAULT_CAMPAIGN_YES_KEYWORDS],
+  });
+  store.payloads.set("camp-main:rec-main", {
+    instanceKey: "main",
+    phone: "5535992119139",
+    name: "Ana",
+    enabled: true,
+    message: "Link {nome}",
+  });
+  const yes = await handleCampaignInbound({
+    body: {
+      type: "ReceivedCallback",
+      fromMe: false,
+      isGroup: false,
+      phone: "553592119139",
+      text: { message: "sim" },
+      messageId: "msg-main-yes",
+      instanceId: "main-inst",
+    },
+    store,
+    now,
+    random: () => 0,
+    instanceKey: "main",
+    expectedInstanceId: "main-inst",
+  });
+  assert.equal(yes.recorded, true);
+  assert.equal(yes.queued, true);
+  assert.equal(yes.yesAutoReply, true);
+  const other = await handleCampaignInbound({
+    body: {
+      type: "ReceivedCallback",
+      phone: "5511988887777",
+      text: { message: "cadê meu pedido" },
+      messageId: "msg-main-other",
+      instanceId: "main-inst",
+    },
+    store,
+    now,
+    instanceKey: "main",
+    expectedInstanceId: "main-inst",
+  });
+  assert.equal(other.ignore, "no_campaign");
+  assert.equal(other.yesAutoReply, false);
+});
+
+test("grupo no inbound da campanha continua ignorado", async () => {
+  const store = new MemoryReplyStore();
+  const result = await handleCampaignInbound({
+    body: {
+      type: "ReceivedCallback",
+      isGroup: true,
+      phone: "5535992119139",
+      text: { message: "sim" },
+      messageId: "msg-group",
+      instanceId: "main-inst",
+    },
+    store,
+    instanceKey: "main",
+    expectedInstanceId: "main-inst",
+  });
+  assert.equal(result.ignore, "group");
+  assert.equal(result.yesAutoReply, false);
+});
+
+test("status desconectado devolve a resposta automática para pendente", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now);
+  await handleCampaignInbound({
+    body: inbound("5521980666452", "sim", "msg-offline"),
+    store,
+    now,
+    random: () => 0,
+    expectedInstanceId: "ka-inst",
+  });
+  const sent = await processDueCampaignAutoReplies({
+    store,
+    send: async (input) => {
+      store.sends.push({ phone: input.phone, message: input.message });
+      return { ok: true };
+    },
+    now: now + 20_000,
+    connectionCheck: async () => ({ state: "disconnected" }),
+  });
+  assert.equal(sent, 0);
+  assert.equal(store.sends.length, 0);
+  assert.equal(store.replies[0]?.autoReplyStatus, "pending");
+});
+
 test("salvar sem mudança continua achando a campanha e o canal Ka bot", () => {
   assert.equal(campaignAutoReplySaveFound({ id: "camp-1" }), true);
   assert.equal(campaignAutoReplySaveFound(undefined), false);
   assert.equal(campaignAutoReplySupported("ka_bot"), true);
-  assert.equal(campaignAutoReplySupported("main"), false);
+  assert.equal(campaignAutoReplySupported("main"), true);
+  assert.equal(campaignAutoReplySupported("poly"), false);
   assert.equal(nextCampaignAutoReplyWaitStatus({
     kind: "yes",
     autoReplyEnabled: false,

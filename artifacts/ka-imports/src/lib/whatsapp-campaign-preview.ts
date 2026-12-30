@@ -9,7 +9,8 @@ export function campaignScheduleBlocked(preview: { valid: number } | null): bool
 }
 
 export function campaignAutoReplyChannelReady(instanceKey: string | null | undefined): boolean {
-  return String(instanceKey || "").trim() === "ka_bot";
+  const key = String(instanceKey || "").trim();
+  return key === "ka_bot" || key === "main";
 }
 
 export function campaignContactsMatch(
