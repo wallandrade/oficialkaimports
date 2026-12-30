@@ -11,6 +11,19 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: campaign_tz
+          MYSQL_DATABASE: ka_campaign_tz
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pcampaign_tz"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -48,6 +61,14 @@ jobs:
         run: pnpm test
         env:
           CHECKOUT_TOKEN_SECRET: test-checkout-token-secret
+
+      - name: Teste de fuso da resposta automática (Node SP + MySQL UTC)
+        if: always()
+        run: TZ=America/Sao_Paulo pnpm --filter @workspace/api-server exec node --test --import tsx ./src/lib/whatsapp-campaign-reply-mysql.test.ts
+        env:
+          TZ: America/Sao_Paulo
+          CAMPAIGN_REPLY_MYSQL_REQUIRED: "1"
+          CAMPAIGN_REPLY_MYSQL_URL: mysql://root:campaign_tz@127.0.0.1:3306/ka_campaign_tz
 
       - name: Audit high em produção
         if: always()

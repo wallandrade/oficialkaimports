@@ -354,6 +354,7 @@ async function receiveCampaignWebhook(req: Request, res: Response): Promise<void
     headerSecret: req.get("x-zapi-campaign-webhook-secret"),
   });
   if (!auth.ok) {
+    console.warn("[WhatsApp disparo] inbound", { outcome: "auth", status: auth.status, error: auth.error });
     res.status(auth.status).json({ error: auth.error });
     return;
   }

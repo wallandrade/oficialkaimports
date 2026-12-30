@@ -329,9 +329,12 @@ export function authorizeCampaignWebhook(input: {
   return { ok: true };
 }
 
+/** TIMESTAMP do MySQL arredonda o segundo; 2 s cobrem esse futuro curto sem abrir fuso. */
+export const CAMPAIGN_REPLY_FUTURE_SKEW_MS = 2_000;
+
 export function campaignReplyInsideWindow(sentAt: number, now: number, windowMs = CAMPAIGN_REPLY_WINDOW_MS): boolean {
   if (!Number.isFinite(sentAt) || sentAt <= 0) return false;
-  if (now < sentAt) return false;
+  if (sentAt - now > CAMPAIGN_REPLY_FUTURE_SKEW_MS) return false;
   return now - sentAt <= windowMs;
 }
 

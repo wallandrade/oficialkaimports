@@ -7,6 +7,7 @@
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Log do inbound da campanha não leva segredo nem texto | Recusa de auth grava só status e código. Resultado do webhook grava `phoneMask` `***` + 4 dígitos. A URL com o segredo continua redigida no log de request | Comparação do segredo e o 401/503 |
 | 2026-12-30 | Webhook da resposta automática do disparo exige segredo | Sem `ZAPI_CAMPAIGN_WEBHOOK_SECRET` (mínimo 8) responde 503. Path ou header `x-zapi-campaign-webhook-secret` comparam em tempo constante. Log de falha leva `***` + 4 dígitos, sem texto e sem token | Inbound de atendimento e o token `N8N_WHATSAPP_SUPPORT_TOKEN` |
 | 2026-12-29 | Log do disparo agendado mascara o telefone | Falha de envio e de teste levam `phoneMask` `***` + 4 dígitos, sem texto e sem token. Credencial do Ka bot só no ambiente | A lista do admin autenticado ainda mostra o número, porque o dono precisa conferir o resultado |
 | 2026-11-28 | Tela de senha do site sem widget por cima | Prova social e relâmpago não montam em “Acesso Restrito” nem antes da resposta de `GET /api/is-protected`. O draw da visita única não sai nessa tela. A senha continua só no POST de verificação | Falha da consulta ainda abre a vitrine. A senha não é devolvida no GET |
