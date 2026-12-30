@@ -10,6 +10,7 @@ import {
   campaignContactsMatch,
   campaignFeatureEnabled,
   campaignInstanceKey,
+    canEditCampaign,
   normalizeCampaignPacing,
   normalizeCampaignPhone,
   parseCampaignSource,
@@ -32,6 +33,7 @@ import {
   mysqlCampaignStore,
   sendCampaignTest,
   updateCampaignAutoReply,
+    updateCampaignDetails,
 } from "../lib/whatsapp-campaign-store";
 import { authorizeCampaignWebhook, campaignAutoReplySupported, normalizeCampaignAutoReply } from "../lib/whatsapp-campaign-reply-core";
 import { handleCampaignInboundSafe, requeueWaitingCampaignAutoReplies } from "../lib/whatsapp-campaign-reply";
@@ -313,6 +315,59 @@ router.post("/admin/whatsapp/campaigns/:id/resume", requireAdminAuth, requireSto
 });
 router.post("/admin/whatsapp/campaigns/:id/cancel", requireAdminAuth, requireStoreWideAdmin, (req, res) => {
   void mutateCampaign(req, res, "cancel");
+});
+
+router.patch("/admin/whatsapp/campaigns/:id", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  const id = String(req.params.id || "");
+  const current = await loadCampaignForTenant(scope.tenantId, id);
+  if (!current) {
+    res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
+    return;
+  }
+  if (!canEditCampaign(current.status)) {
+    res.status(409).json({ error: "NOT_EDITABLE", message: "Disparo encerrado não pode ser editado." });
+    return;
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  const message = String(body.message || "").trim();
+  if (!message) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "Escreva a mensagem de texto." });
+    return;
+  }
+  if (message.length > CAMPAIGN_MESSAGE_MAX) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "A mensagem passou de 4096 caracteres." });
+    return;
+  }
+  const pacing = normalizeCampaignPacing({
+    batchSize: body.batchSize as number,
+    batchIntervalMinutes: body.batchIntervalMinutes as number,
+    delayMinSeconds: body.delayMinSeconds as number,
+    delayMaxSeconds: body.delayMaxSeconds as number,
+    windowStart: body.windowStart as string,
+    windowEnd: body.windowEnd as string,
+    consecutiveFailureThreshold: body.consecutiveFailureThreshold as number,
+  });
+  const name = String(body.name || "").trim().slice(0, 120) || null;
+  const locked = await mysqlCampaignStore.lockCampaign(id);
+  if (!locked) {
+    res.status(409).json({ error: "BUSY", message: "Este disparo está sendo processado. Tente de novo." });
+    return;
+  }
+  try {
+    const saved = await updateCampaignDetails(scope.tenantId, id, { name, message, pacing });
+    if (!saved) {
+      res.status(409).json({ error: "NOT_EDITABLE", message: "Disparo encerrado não pode ser editado." });
+      return;
+    }
+    const detail = await getCampaignDetail(scope.tenantId, id);
+    res.json(detail);
+  } catch {
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível salvar as alterações." });
+  } finally {
+    await mysqlCampaignStore.unlockCampaign(id);
+  }
 });
 
 router.patch("/admin/whatsapp/campaigns/:id/auto-reply", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {

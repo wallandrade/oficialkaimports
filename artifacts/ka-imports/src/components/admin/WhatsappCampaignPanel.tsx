@@ -39,6 +39,7 @@ type Detail = {
     delayMaxSeconds: number;
     windowStart: string;
     windowEnd: string;
+    consecutiveFailureThreshold: number;
     autoReplyEnabled: boolean;
     autoReplyMessage: string;
     autoReplyKeywords: string;
@@ -86,6 +87,24 @@ const STATUS_LABEL: Record<string, string> = {
   completed: "concluído",
   cancelled: "cancelado",
 };
+
+const STATUS_BADGE: Record<string, { pill: string; dot: string }> = {
+  scheduled: { pill: "border-sky-200 bg-sky-100 text-sky-800", dot: "bg-sky-500" },
+  sending: { pill: "border-emerald-200 bg-emerald-100 text-emerald-800", dot: "bg-emerald-500 animate-pulse" },
+  paused: { pill: "border-amber-200 bg-amber-100 text-amber-800", dot: "bg-amber-500" },
+  completed: { pill: "border-slate-200 bg-slate-100 text-slate-600", dot: "bg-slate-400" },
+  cancelled: { pill: "border-red-200 bg-red-100 text-red-700", dot: "bg-red-500" },
+};
+
+function StatusBadge({ status }: { status: string }) {
+  const badge = STATUS_BADGE[status] || STATUS_BADGE.completed;
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.pill}`}>
+      <span className={`h-2 w-2 rounded-full ${badge.dot}`} />
+      {STATUS_LABEL[status] || status}
+    </span>
+  );
+}
 
 function authHeaders(): Record<string, string> {
   const token = sessionStorage.getItem("adminToken") || localStorage.getItem("adminToken") || "";
@@ -150,6 +169,18 @@ export function WhatsappCampaignPanel() {
   const [previewSource, setPreviewSource] = useState<Record<string, unknown> | null>(null);
   const [listFile, setListFile] = useState<CampaignListFile | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [showFinished, setShowFinished] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editWasSending, setEditWasSending] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editMessage, setEditMessage] = useState("");
+  const [editBatchSize, setEditBatchSize] = useState("20");
+  const [editBatchIntervalMinutes, setEditBatchIntervalMinutes] = useState("60");
+  const [editDelayMinSeconds, setEditDelayMinSeconds] = useState("30");
+  const [editDelayMaxSeconds, setEditDelayMaxSeconds] = useState("90");
+  const [editWindowStart, setEditWindowStart] = useState("08:00");
+  const [editWindowEnd, setEditWindowEnd] = useState("20:00");
+  const [editFailureThreshold, setEditFailureThreshold] = useState("5");
   const [error, setError] = useState("");
   const [listError, setListError] = useState("");
   const [notice, setNotice] = useState("");
@@ -310,6 +341,8 @@ export function WhatsappCampaignPanel() {
     }
     const json = await res.json() as Detail;
     setDetail(json);
+    setEditing(false);
+    setEditWasSending(false);
     setDetailAutoReplyEnabled(Boolean(json.campaign.autoReplyEnabled));
     setDetailAutoReplyMessage(json.campaign.autoReplyMessage || "");
     setDetailAutoReplyKeywords(json.campaign.autoReplyKeywords || DEFAULT_YES_KEYWORDS);
@@ -342,7 +375,80 @@ export function WhatsappCampaignPanel() {
     }
   }
 
-  async function mutate(id: string, action: "pause" | "resume" | "cancel") {
+  async function beginEdit() {
+    if (!detail) return;
+    const campaign = detail.campaign;
+    const wasSending = campaign.status === "sending";
+    if (wasSending) {
+      const ok = await mutate(campaign.id, "pause");
+      if (!ok) return;
+    }
+    setEditName(campaign.name || "");
+    setEditMessage(campaign.message);
+    setEditBatchSize(String(campaign.batchSize));
+    setEditBatchIntervalMinutes(String(campaign.batchIntervalMinutes));
+    setEditDelayMinSeconds(String(campaign.delayMinSeconds));
+    setEditDelayMaxSeconds(String(campaign.delayMaxSeconds));
+    setEditWindowStart(campaign.windowStart);
+    setEditWindowEnd(campaign.windowEnd);
+    setEditFailureThreshold(String(campaign.consecutiveFailureThreshold));
+    setEditWasSending(wasSending);
+    setEditing(true);
+  }
+
+  async function cancelEdit() {
+    const id = detail?.campaign.id;
+    const resume = editWasSending;
+    setEditing(false);
+    setEditWasSending(false);
+    if (resume && id) await mutate(id, "resume");
+  }
+
+  async function saveEdit() {
+    if (!detail) return;
+    const id = detail.campaign.id;
+    const resume = editWasSending;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/admin/whatsapp/campaigns/${id}`, {
+        method: "PATCH",
+        headers: authHeaders(),
+        credentials: "include",
+        body: JSON.stringify({
+          name: editName,
+          message: editMessage,
+          batchSize: Number(editBatchSize),
+          batchIntervalMinutes: Number(editBatchIntervalMinutes),
+          delayMinSeconds: Number(editDelayMinSeconds),
+          delayMaxSeconds: Number(editDelayMaxSeconds),
+          windowStart: editWindowStart,
+          windowEnd: editWindowEnd,
+          consecutiveFailureThreshold: Number(editFailureThreshold),
+        }),
+      });
+      const json = await res.json() as Detail & { message?: string };
+      if (!res.ok) {
+        setError(json.message || "Não foi possível salvar as alterações.");
+        return;
+      }
+      setDetail(json);
+      await load();
+      setEditing(false);
+      setEditWasSending(false);
+      if (resume) {
+        await mutate(id, "resume");
+        setNotice("Disparo atualizado e retomado de onde parou. Quem já recebeu não recebe de novo.");
+      } else {
+        setNotice("Disparo atualizado. A mudança vale pra quem ainda está pendente.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function mutate(id: string, action: "pause" | "resume" | "cancel"): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
@@ -354,14 +460,21 @@ export function WhatsappCampaignPanel() {
       const json = await res.json() as Detail & { message?: string };
       if (!res.ok) {
         setError(json.message || "Não foi possível atualizar o disparo.");
-        return;
+        return false;
       }
       setDetail(json);
       await load();
+      return true;
     } finally {
       setBusy(false);
     }
   }
+
+  const campaignGroups = [
+    { key: "active", title: "Em andamento", rows: campaigns.filter((c) => c.status === "sending" || c.status === "scheduled") },
+    { key: "paused", title: "Pausadas", rows: campaigns.filter((c) => c.status === "paused") },
+    { key: "finished", title: "Encerradas", rows: campaigns.filter((c) => c.status === "completed" || c.status === "cancelled") },
+  ];
 
   return (
     <div className="space-y-6">
@@ -550,45 +663,137 @@ export function WhatsappCampaignPanel() {
       <section className="bg-white rounded-xl border border-border/60 p-4 space-y-3">
         <h3 className="font-semibold">Campanhas</h3>
         {campaigns.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum disparo ainda.</p> : null}
-        <div className="space-y-2">
-          {campaigns.map((campaign) => (
-            <button
-              key={campaign.id}
-              type="button"
-              className="w-full text-left rounded-lg border px-3 py-2 hover:bg-muted/40"
-              onClick={() => void openDetail(campaign.id)}
-            >
-              <div className="flex flex-wrap justify-between gap-2">
-                <strong>{campaign.name || "Disparo"}</strong>
-                <span>{STATUS_LABEL[campaign.status] || campaign.status}</span>
+        {campaignGroups.map((group) => {
+          if (group.rows.length === 0) return null;
+          const isFinished = group.key === "finished";
+          if (isFinished && !showFinished) {
+            return (
+              <button
+                key={group.key}
+                type="button"
+                className="w-full text-left text-sm font-medium text-muted-foreground py-1"
+                onClick={() => setShowFinished(true)}
+              >
+                {group.title} ({group.rows.length}) — mostrar
+              </button>
+            );
+          }
+          return (
+            <div key={group.key} className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-semibold text-muted-foreground">{group.title} ({group.rows.length})</h4>
+                {isFinished ? (
+                  <button type="button" className="text-sm text-muted-foreground" onClick={() => setShowFinished(false)}>
+                    ocultar
+                  </button>
+                ) : null}
               </div>
-              <p className="text-sm text-muted-foreground">
-                Enviados {campaign.sent} · falhas {campaign.failed} · pendentes {campaign.pending} · próximo {formatWhen(campaign.nextSendAt)}
-              </p>
-              {campaign.pauseReason ? <p className="text-sm text-amber-700">{campaign.pauseReason}</p> : null}
-            </button>
-          ))}
-        </div>
+              {group.rows.map((campaign) => (
+                <button
+                  key={campaign.id}
+                  type="button"
+                  className={`w-full text-left rounded-lg border px-3 py-2 hover:bg-muted/40 ${campaign.status === "cancelled" ? "opacity-60" : campaign.status === "completed" ? "opacity-75" : ""}`}
+                  onClick={() => void openDetail(campaign.id)}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className={campaign.status === "cancelled" ? "line-through" : ""}>{campaign.name || "Disparo"}</strong>
+                    <StatusBadge status={campaign.status} />
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Enviados {campaign.sent} · falhas {campaign.failed} · pendentes {campaign.pending} · próximo {formatWhen(campaign.nextSendAt)}
+                  </p>
+                  {campaign.pauseReason ? <p className="text-sm text-amber-700">{campaign.pauseReason}</p> : null}
+                </button>
+              ))}
+            </div>
+          );
+        })}
       </section>
 
       {detail ? (
         <section className="bg-white rounded-xl border border-border/60 p-4 space-y-3">
-          <div className="flex flex-wrap justify-between gap-2">
-            <h3 className="font-semibold">{detail.campaign.name || "Disparo"} · {STATUS_LABEL[detail.campaign.status] || detail.campaign.status}</h3>
-            <div className="flex gap-2">
-              {detail.campaign.status === "scheduled" || detail.campaign.status === "sending" ? (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "pause")}>Pausar</Button>
-              ) : null}
-              {detail.campaign.status === "paused" ? (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "resume")}>Retomar</Button>
-              ) : null}
-              {detail.campaign.status !== "completed" && detail.campaign.status !== "cancelled" ? (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "cancel")}>Cancelar</Button>
-              ) : null}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold flex items-center gap-2">
+              {detail.campaign.name || "Disparo"}
+              <StatusBadge status={detail.campaign.status} />
+            </h3>
+            {!editing ? (
+              <div className="flex gap-2">
+                {detail.campaign.status === "scheduled" || detail.campaign.status === "sending" || detail.campaign.status === "paused" ? (
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => void beginEdit()}>Editar</Button>
+                ) : null}
+                {detail.campaign.status === "scheduled" || detail.campaign.status === "sending" ? (
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "pause")}>Pausar</Button>
+                ) : null}
+                {detail.campaign.status === "paused" ? (
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "resume")}>Retomar</Button>
+                ) : null}
+                {detail.campaign.status !== "completed" && detail.campaign.status !== "cancelled" ? (
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate(detail.campaign.id, "cancel")}>Cancelar</Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           {detail.campaign.pauseReason ? <p className="text-sm text-amber-700">{detail.campaign.pauseReason}</p> : null}
-          <p className="text-sm whitespace-pre-wrap">{detail.campaign.message}</p>
+          {editing ? (
+            <div className="rounded-lg border border-border/60 p-3 space-y-3">
+              <h4 className="font-medium">Editar disparo</h4>
+              <p className="text-sm text-muted-foreground">
+                Quem já recebeu não recebe de novo: a edição vale só pra quem ainda está pendente.
+                {editWasSending ? " O disparo foi pausado pra editar e retoma sozinho quando você salvar." : ""}
+              </p>
+              <label className="block text-sm">
+                Nome interno
+                <input className="mt-1 w-full rounded-md border px-3 py-2" value={editName} onChange={(e) => setEditName(e.target.value)} />
+              </label>
+              <label className="block text-sm">
+                Mensagem (só texto, use {"{nome}"} se quiser)
+                <textarea
+                  className="mt-1 w-full min-h-28 rounded-md border px-3 py-2"
+                  value={editMessage}
+                  maxLength={4096}
+                  onChange={(e) => setEditMessage(e.target.value)}
+                />
+                <span className="text-xs text-muted-foreground">{editMessage.length}/4096</span>
+              </label>
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="block text-sm">
+                  Mensagens por lote
+                  <input className="mt-1 w-full rounded-md border px-3 py-2" value={editBatchSize} onChange={(e) => setEditBatchSize(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Intervalo do lote (minutos)
+                  <input className="mt-1 w-full rounded-md border px-3 py-2" value={editBatchIntervalMinutes} onChange={(e) => setEditBatchIntervalMinutes(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Atraso mínimo (segundos)
+                  <input className="mt-1 w-full rounded-md border px-3 py-2" value={editDelayMinSeconds} onChange={(e) => setEditDelayMinSeconds(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Atraso máximo (segundos)
+                  <input className="mt-1 w-full rounded-md border px-3 py-2" value={editDelayMaxSeconds} onChange={(e) => setEditDelayMaxSeconds(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Janela início
+                  <input type="time" className="mt-1 w-full rounded-md border px-3 py-2" value={editWindowStart} onChange={(e) => setEditWindowStart(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Janela fim
+                  <input type="time" className="mt-1 w-full rounded-md border px-3 py-2" value={editWindowEnd} onChange={(e) => setEditWindowEnd(e.target.value)} />
+                </label>
+                <label className="block text-sm">
+                  Pausar após falhas seguidas
+                  <input className="mt-1 w-full rounded-md border px-3 py-2" value={editFailureThreshold} onChange={(e) => setEditFailureThreshold(e.target.value)} />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={busy} onClick={() => void saveEdit()}>Salvar alterações</Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void cancelEdit()}>Cancelar edição</Button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm whitespace-pre-wrap">{detail.campaign.message}</p>
+          )}
           <p className="text-sm text-muted-foreground">
             Respostas sim {detail.campaign.repliesYes || 0} · outras {detail.campaign.repliesOther || 0} · automáticas enviadas {detail.campaign.autoReplySent || 0} · falhas da automática {detail.campaign.autoReplyFailed || 0}
           </p>
