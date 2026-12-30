@@ -7,6 +7,7 @@
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Inbound da campanha lê o telefone real antes do `@lid` | `phone`, `chatId`, `from`, `senderPhone` e `participantPhone` vêm antes de `chatLid`. `@lid` continua sem virar número. `connectedPhone` da instância não entra | URL do webhook |
 | 2026-12-30 | Inbound da campanha registra o resultado no log | Prefixo `[WhatsApp disparo] inbound`. Leva `outcome`, `ignore`, `recorded`, `queued` e `phoneMask`. Sem segredo, sem texto e sem telefone inteiro. `@lid` em `phone` continua sem número; o parser usa o telefone real quando a Z-API manda | URL do webhook e o inbound de atendimento |
 | 2026-12-30 | Resposta automática do disparo entra pelo webhook Ao receber do Ka bot | `POST /api/whatsapp/campaigns/inbound/<ZAPI_CAMPAIGN_WEBHOOK_SECRET>` (a Z-API só aceita URL). Sem o segredo: 503. Segredo errado: 401. Ignora fromMe, grupo, status e quem não está na campanha. A segunda mensagem sai na mesma instância `ka_bot`, com `sendZapiMessage` `live: true`. Não usa n8n | `POST /api/whatsapp/support/inbound` da instância de atendimento. Principal e Poly não recebem este webhook |
 | 2026-12-30 | Prévia do disparo lê XLSX real e avisa quando a lista vem vazia | `POST /api/admin/whatsapp/campaigns/preview` reparseia o arquivo. Planilha ilegível ou sem números responde 400, sem `Total 0`. A agenda continua reparseando e 409 se os contatos não baterem | Z-API, Ka bot, janela e o bloqueio de `tenant_fh-imports` |

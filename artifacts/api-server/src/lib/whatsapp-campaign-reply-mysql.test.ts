@@ -3,11 +3,27 @@ import test from "node:test";
 import mysql from "mysql2/promise";
 import { campaignReplyInsideWindow, pickCampaignForReply } from "./whatsapp-campaign-reply-core";
 
-const mysqlUrl = String(process.env.CAMPAIGN_REPLY_MYSQL_URL || process.env.DATABASE_URL || "").trim();
+const DISPOSABLE_DB = "ka_campaign_tz";
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+function disposableMysqlUrl(raw: string): string | null {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const database = decodeURIComponent(url.pathname.replace(/^\//, "")).split("/")[0] || "";
+    if (database !== DISPOSABLE_DB) return null;
+    if (!LOCAL_HOSTS.has(url.hostname)) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+const mysqlUrl = disposableMysqlUrl(process.env.CAMPAIGN_REPLY_MYSQL_URL || "");
 const requireMysql = String(process.env.CAMPAIGN_REPLY_MYSQL_REQUIRED || "") === "1";
 
 async function canConnect(url: string): Promise<boolean> {
-  if (!url) return false;
   try {
     const conn = await mysql.createConnection(url);
     await conn.query("SELECT 1");
@@ -18,17 +34,19 @@ async function canConnect(url: string): Promise<boolean> {
   }
 }
 
-const mysqlReady = await canConnect(mysqlUrl);
+const mysqlReady = mysqlUrl ? await canConnect(mysqlUrl) : false;
 
-test("MySQL UTC + Node America/Sao_Paulo: Sim casa sem o 9 e a automática sai uma vez", { skip: !mysqlReady && !requireMysql }, async () => {
-  if (!mysqlReady) {
-    assert.fail("MySQL indisponível para o teste de fuso da resposta automática");
+test("MySQL UTC + Node America/Sao_Paulo: Sim casa sem o 9 e a automática sai uma vez", { skip: !mysqlUrl && !requireMysql }, async () => {
+  if (!mysqlUrl || !mysqlReady) {
+    assert.fail("MySQL descartável ka_campaign_tz indisponível para o teste de fuso");
   }
   assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone, "America/Sao_Paulo");
 
   process.env.DATABASE_URL = mysqlUrl;
   const setup = await mysql.createConnection(mysqlUrl);
   await setup.query("SET time_zone = '+00:00'");
+  const [dbRows] = await setup.query("SELECT DATABASE() AS db");
+  assert.equal(String((dbRows as Array<{ db: string }>)[0]?.db || ""), DISPOSABLE_DB);
   await setup.query("DROP TABLE IF EXISTS whatsapp_campaign_replies");
   await setup.query("DROP TABLE IF EXISTS whatsapp_campaign_recipients");
   await setup.query("DROP TABLE IF EXISTS whatsapp_campaigns");

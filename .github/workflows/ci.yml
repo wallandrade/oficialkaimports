@@ -69,7 +69,6 @@ jobs:
           TZ: America/Sao_Paulo
           CAMPAIGN_REPLY_MYSQL_REQUIRED: "1"
           CAMPAIGN_REPLY_MYSQL_URL: mysql://root:campaign_tz@127.0.0.1:3306/ka_campaign_tz
-          DATABASE_URL: mysql://root:campaign_tz@127.0.0.1:3306/ka_campaign_tz
 
       - name: Audit high em produção
         if: always()

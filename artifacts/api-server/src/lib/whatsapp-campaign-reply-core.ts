@@ -256,6 +256,7 @@ export function readCampaignInboundPhone(body: Record<string, unknown>): string 
     body.from,
     body.senderPhone,
     body.participantPhone,
+    body.chatLid,
   ];
   for (const candidate of candidates) {
     const variants = campaignPhoneVariants(candidate);
