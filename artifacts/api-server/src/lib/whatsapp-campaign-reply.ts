@@ -131,7 +131,10 @@ export async function handleCampaignInbound(input: {
       autoReplyAt: null,
     });
     if (inserted === "inserted") {
-      return { recorded: true, queued: waitStatus === "pending", ignore: null };
+      const promoted = kind === "yes"
+        ? await promoteWaitingYesIfReady(store, picked.campaignId, picked.recipientId, now, input.random)
+        : false;
+      return { recorded: true, queued: waitStatus === "pending" || promoted, ignore: null };
     }
     existing = await store.findReplyByRecipient(picked.campaignId, picked.recipientId);
     if (!existing) return { recorded: true, queued: false, ignore: "duplicate" };
@@ -162,7 +165,25 @@ export async function handleCampaignInbound(input: {
       queued = queued && nextWait === "pending";
     }
   }
+  if (keepYes) {
+    const promoted = await promoteWaitingYesIfReady(store, picked.campaignId, picked.recipientId, now, input.random);
+    queued = queued || promoted;
+  }
   return { recorded: true, queued, ignore: null };
+}
+
+async function promoteWaitingYesIfReady(
+  store: CampaignReplyStore,
+  campaignId: string,
+  recipientId: string,
+  now: number,
+  random?: () => number,
+): Promise<boolean> {
+  const payload = await store.loadAutoReplyPayload(campaignId, recipientId);
+  if (!payload || !payload.enabled || !payload.message.trim()) return false;
+  const row = await store.findReplyByRecipient(campaignId, recipientId);
+  if (!row || row.replyKind !== "yes" || !campaignAutoReplyCanReserve(row.autoReplyStatus)) return false;
+  return store.reserveAutoReply(row.id, "pending", now + campaignAutoReplyDelayMs(random));
 }
 
 export async function processDueCampaignAutoReplies(input: {

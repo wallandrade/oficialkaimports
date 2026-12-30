@@ -411,6 +411,28 @@ test("falha da Z-API marca a resposta automática como falha", async () => {
   assert.equal(store.replies[0]?.autoReplyError, "http_500");
 });
 
+test("sim gravado com texto vazio sobe se o texto já foi salvo no meio do webhook", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now, "552180666452", true, "");
+  store.payloads.set("camp-1:rec-1", {
+    instanceKey: "ka_bot",
+    phone: "552180666452",
+    name: "Ana",
+    enabled: true,
+    message: "Link novo",
+  });
+  const result = await handleCampaignInbound({
+    body: inbound("552180666452", "sim", "msg-race-save"),
+    store,
+    now,
+    random: () => 0,
+    expectedInstanceId: "ka-inst",
+  });
+  assert.equal(result.queued, true);
+  assert.equal(store.replies[0]?.autoReplyStatus, "pending");
+});
+
 test("salvar sem mudança continua achando a campanha e o canal Ka bot", () => {
   assert.equal(campaignAutoReplySaveFound({ id: "camp-1" }), true);
   assert.equal(campaignAutoReplySaveFound(undefined), false);
