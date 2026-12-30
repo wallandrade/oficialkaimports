@@ -77,6 +77,10 @@ test("agendar recusa lista diferente da conferida", () => {
   assert.equal(campaignBodyHasSource({ text: "21980666452,Ka" }), true);
   assert.equal(campaignContactsMatch(fromText.contacts, preview.contacts), true);
   assert.equal(campaignContactsMatch(fromText.contacts, [{ phone: "5511988887777", name: "Ana" }]), false);
+  const longName = `${"A".repeat(119)} B`;
+  const clipped = previewCampaignContacts([{ phone: "21980666452", name: longName }]);
+  assert.equal(clipped.contacts[0]?.name?.endsWith(" "), false);
+  assert.equal(campaignContactsMatch(clipped.contacts, previewCampaignContacts(clipped.contacts).contacts), true);
 });
 
 test("tenant_fh-imports fica de fora da função", () => {

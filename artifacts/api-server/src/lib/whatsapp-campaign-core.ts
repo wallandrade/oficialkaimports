@@ -93,7 +93,7 @@ export function normalizeCampaignPhone(raw: unknown): CampaignPhoneResult {
 function clipName(value: unknown): string | null {
   const name = String(value ?? "").trim().replace(/\s+/g, " ");
   if (!name) return null;
-  return name.slice(0, 120);
+  return name.slice(0, 120).trim() || null;
 }
 
 function splitCsvLine(line: string, delimiter: string): string[] {
@@ -204,7 +204,10 @@ export function campaignContactsMatch(
   right: Array<{ phone: string; name: string | null }>,
 ): boolean {
   if (left.length !== right.length) return false;
-  return left.every((item, index) => item.phone === right[index]?.phone && (item.name || null) === (right[index]?.name || null));
+  return left.every((item, index) => (
+    item.phone === right[index]?.phone
+    && (String(item.name || "").trim() || null) === (String(right[index]?.name || "").trim() || null)
+  ));
 }
 
 export function previewCampaignContacts(inputs: CampaignContactInput[]): CampaignPreview {
