@@ -7,6 +7,7 @@
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Anti-padrão: ler `sent_at` da campanha como `Date` do mysql2 | Com Node em `America/Sao_Paulo` e MySQL em UTC, o TIMESTAMP parece 3 h no futuro e `now < sentAt` descarta o Sim. A resposta automática lê `UNIX_TIMESTAMP` e grava `FROM_UNIXTIME`. Não mudar o timezone do pool global | Envio da campanha e o restante da loja |
 | 2026-12-30 | Anti-padrão: resposta automática do disparo no inbound de atendimento, no n8n ou reenviando `sending` | Webhook próprio do Ka bot, autenticado por `ZAPI_CAMPAIGN_WEBHOOK_SECRET`. Casa palavra inteira no começo, não substring. Uma linha por contato. Reinício marca `envio_incerto_apos_reinicio` e não manda de novo | Menu, Shopee e moderação continuam em `/api/whatsapp/support/inbound` |
 | 2026-12-30 | Anti-padrão: ler XLSX só com tag sem prefixo, ou devolver prévia 0 quando o arquivo não abriu | `parseCampaignXlsx` aceita prefixo em qualquer elemento e o zip pelo diretório central. Prévia sem linhas responde 400. **Conferir lista** reusa o arquivo carregado, não o textarea vazio | CSV e texto colado. Sem dependência nova de planilha |
 | 2026-12-29 | Anti-padrão: disparo em massa na fila de 10 min, no n8n ou reenviando `sending` após restart | Campanha tem worker, lote, janela e lock próprios. Ka bot não cai em `ZAPI_MAIN_*`. Reinício marca envio incerto como falha | Avisos de pedido continuam em `sendCustomerWhatsapp` |
@@ -251,6 +252,7 @@ Código > memória > suposições.
 
 ## Anti-padrões (não reintroduzir)
 
+- Ler `sent_at` ou `send_after` da resposta automática como `Date` do mysql2. Com Node em `America/Sao_Paulo` e MySQL em UTC o TIMESTAMP parece 3 h no futuro e o Sim some. Usar `UNIX_TIMESTAMP` na leitura e `FROM_UNIXTIME` na gravação. Não mudar o timezone do pool global.
 - Ler XLSX de disparo só com tag sem prefixo (`<row>`, `<c>`, `<si>`), ou tratar falha/zero linhas como prévia `Total 0`. Planilha real pode vir com `<x:row>`, `t="str"` e zip com data descriptor. `parseCampaignXlsx` lê o diretório central e aceita prefixo. Prévia sem números responde 400. **Conferir lista** reusa o arquivo carregado; não manda o textarea vazio por cima.
 - Reabrir `pending` depois de reservar ou enviar a resposta automática, ou marcar `failed` só porque o interruptor estava desligado. Espera fica em `skipped_disabled` ou `waiting_text`. Religar ou gravar o texto reabre o sim dentro dos 7 dias.
 - Mandar a resposta automática do disparo pelo inbound de atendimento, pelo n8n ou pela fila de 10 min. O Ka bot usa `POST /api/whatsapp/campaigns/inbound/:secret`. Não tratar `sim` dentro de outra palavra, nem `não`, como sim. Não reenviar resposta que ficou `sending` depois do restart.

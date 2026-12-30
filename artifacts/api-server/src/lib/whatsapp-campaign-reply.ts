@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { maskWhatsappPhone } from "./whatsapp-outbound-policy";
 import { renderCampaignMessage, type CampaignInstanceKey } from "./whatsapp-campaign-core";
 import {
   CAMPAIGN_AUTO_REPLY_STALE_MS,
@@ -12,6 +13,7 @@ import {
   nextCampaignAutoReplyWaitStatus,
   parseCampaignInbound,
   pickCampaignForReply,
+  readCampaignInboundPhone,
   type CampaignAutoReplyStatus,
   type CampaignReplyCandidate,
   type CampaignReplyKind,
@@ -218,6 +220,10 @@ export async function processDueCampaignAutoReplies(input: {
     if (outcome.ok) {
       await store.markAutoReplySent(claimed.id, now);
       sentCount += 1;
+      console.info("[WhatsApp disparo] inbound", {
+        outcome: "auto_reply_sent",
+        phoneMask: maskWhatsappPhone(payload.phone),
+      });
     } else {
       await store.markAutoReplyFailed(claimed.id, outcome.error, now);
     }
@@ -255,11 +261,39 @@ export async function runCampaignAutoReplyTick(now = Date.now()): Promise<void> 
   }
 }
 
+function inboundPhoneMask(body: unknown): string | undefined {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
+  const phone = readCampaignInboundPhone(body as Record<string, unknown>);
+  return phone ? maskWhatsappPhone(phone) : undefined;
+}
+
+export function logCampaignInboundOutcome(input: {
+  ignore: string | null;
+  recorded: boolean;
+  queued: boolean;
+  phoneMask?: string;
+}): void {
+  console.info("[WhatsApp disparo] inbound", {
+    outcome: input.ignore || (input.queued ? "queued" : input.recorded ? "recorded" : "ignored"),
+    ignore: input.ignore,
+    recorded: input.recorded,
+    queued: input.queued,
+    phoneMask: input.phoneMask,
+  });
+}
+
 export async function handleCampaignInboundSafe(body: unknown): Promise<void> {
   try {
-    await handleCampaignInbound({ body });
+    const result = await handleCampaignInbound({ body });
+    logCampaignInboundOutcome({
+      ...result,
+      phoneMask: inboundPhoneMask(body),
+    });
   } catch (err) {
-    if (missingTable(err)) return;
+    if (missingTable(err)) {
+      console.warn("[WhatsApp disparo] inbound", { outcome: "missing_table" });
+      return;
+    }
     console.warn("[WhatsApp disparo] inbound falhou");
   }
 }

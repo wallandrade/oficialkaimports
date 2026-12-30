@@ -4,6 +4,7 @@ import {
   authorizeCampaignWebhook,
   campaignPhoneVariants,
   campaignPhonesMatch,
+  campaignReplyInsideWindow,
   classifyCampaignReply,
   DEFAULT_CAMPAIGN_YES_KEYWORDS,
   messageMatchesYesKeyword,
@@ -60,6 +61,18 @@ function candidate(partial: Partial<CampaignReplyCandidate> & Pick<CampaignReply
   };
 }
 
+test("janela aceita atraso curto do TIMESTAMP e recusa sentAt 3 h no futuro", () => {
+  const sentAt = Date.parse("2026-12-30T03:38:00.000Z");
+  const replyAt = Date.parse("2026-12-30T03:41:00.000Z");
+  assert.equal(campaignReplyInsideWindow(sentAt, replyAt), true);
+  assert.equal(campaignReplyInsideWindow(sentAt + 1_000, sentAt), true);
+  assert.equal(campaignReplyInsideWindow(sentAt + 3 * 60 * 60 * 1000, replyAt), false);
+  const picked = pickCampaignForReply([
+    candidate({ campaignId: "skew", phone: "552180666452", sentAt: sentAt + 3 * 60 * 60 * 1000 }),
+  ], "5521980666452", replyAt);
+  assert.equal(picked, null);
+});
+
 test("escolhe a campanha mais recente enviada dentro de 7 dias", () => {
   const now = Date.parse("2026-12-30T15:00:00.000Z");
   const picked = pickCampaignForReply([
@@ -82,6 +95,8 @@ test("webhook ignora fromMe, grupo, status e texto vazio", () => {
     isGroup: false,
     phone: "552180666452",
     chatLid: "81896604192873@lid",
+    senderLid: "81896604192873@lid",
+    connectedPhone: "5521980666452",
     text: { message: "Sim, quero" },
     messageId: "msg-1",
     instanceId: "ka-inst",

@@ -24,11 +24,13 @@ function affectedRows(result: unknown): number {
   return Number((header as { affectedRows?: unknown }).affectedRows || 0);
 }
 
-function stampMs(value: unknown): number | null {
+/** UNIX_TIMESTAMP devolve o instante UTC. Não ler TIMESTAMP como Date: o mysql2
+ *  com timezone local e Node em America/Sao_Paulo empurra o valor 3 h à frente. */
+export function campaignUnixSecondsToMs(value: unknown): number | null {
   if (value == null || value === "") return null;
-  if (value instanceof Date) return value.getTime();
-  const time = new Date(String(value)).getTime();
-  return Number.isNaN(time) ? null : time;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return Math.round(seconds * 1000);
 }
 
 function asStatus(value: unknown): CampaignAutoReplyStatus {
@@ -59,9 +61,9 @@ function mapReply(row: Record<string, unknown>): CampaignReplyRow {
     replyKind: String(row.reply_kind || "") === "yes" ? "yes" : "other",
     autoReplyStatus: asStatus(row.auto_reply_status),
     autoReplyError: row.auto_reply_error == null ? null : String(row.auto_reply_error),
-    sendAfter: stampMs(row.send_after),
-    repliedAt: stampMs(row.replied_at) || 0,
-    autoReplyAt: stampMs(row.auto_reply_at),
+    sendAfter: campaignUnixSecondsToMs(row.send_after_unix),
+    repliedAt: campaignUnixSecondsToMs(row.replied_at_unix) || 0,
+    autoReplyAt: campaignUnixSecondsToMs(row.auto_reply_at_unix),
   };
 }
 
@@ -73,7 +75,7 @@ function mapCandidate(row: Record<string, unknown>): CampaignReplyCandidate {
     phone: String(row.phone || ""),
     name: row.name == null ? null : String(row.name),
     instanceKey: campaignInstanceFromUnknown(row.instance_key),
-    sentAt: stampMs(row.sent_at) || 0,
+    sentAt: campaignUnixSecondsToMs(row.sent_at_unix) || 0,
     autoReplyEnabled: Number(row.auto_reply_enabled || 0) === 1,
     autoReplyMessage: String(row.auto_reply_message || ""),
     autoReplyKeywords: parseCampaignYesKeywords(row.auto_reply_keywords),
@@ -85,7 +87,8 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
     if (phoneVariants.length === 0) return [];
     const placeholders = phoneVariants.map(() => "?").join(", ");
     const [rows] = await pool.query(
-      `SELECT r.id AS recipient_id, r.campaign_id, r.tenant_id, r.phone, r.name, r.sent_at,
+      `SELECT r.id AS recipient_id, r.campaign_id, r.tenant_id, r.phone, r.name,
+              UNIX_TIMESTAMP(r.sent_at) AS sent_at_unix,
               c.instance_key, c.auto_reply_enabled, c.auto_reply_message, c.auto_reply_keywords
        FROM whatsapp_campaign_recipients r
        INNER JOIN whatsapp_campaigns c ON c.id = r.campaign_id
@@ -103,7 +106,11 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
   async findReplyByMessageId(messageId) {
     if (!messageId) return null;
     const [rows] = await pool.query(
-      "SELECT * FROM whatsapp_campaign_replies WHERE inbound_message_id = ? LIMIT 1",
+      `SELECT *,
+              UNIX_TIMESTAMP(send_after) AS send_after_unix,
+              UNIX_TIMESTAMP(replied_at) AS replied_at_unix,
+              UNIX_TIMESTAMP(auto_reply_at) AS auto_reply_at_unix
+       FROM whatsapp_campaign_replies WHERE inbound_message_id = ? LIMIT 1`,
       [messageId],
     );
     const row = asRows(rows)[0];
@@ -111,7 +118,11 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
   },
   async findReplyByRecipient(campaignId, recipientId) {
     const [rows] = await pool.query(
-      "SELECT * FROM whatsapp_campaign_replies WHERE campaign_id = ? AND recipient_id = ? LIMIT 1",
+      `SELECT *,
+              UNIX_TIMESTAMP(send_after) AS send_after_unix,
+              UNIX_TIMESTAMP(replied_at) AS replied_at_unix,
+              UNIX_TIMESTAMP(auto_reply_at) AS auto_reply_at_unix
+       FROM whatsapp_campaign_replies WHERE campaign_id = ? AND recipient_id = ? LIMIT 1`,
       [campaignId, recipientId],
     );
     const row = asRows(rows)[0];
@@ -123,7 +134,10 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
         `INSERT INTO whatsapp_campaign_replies
           (id, campaign_id, recipient_id, tenant_id, phone, inbound_message_id, reply_text, reply_kind,
            auto_reply_status, auto_reply_error, send_after, replied_at, auto_reply_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FROM_UNIXTIME(? / 1000), ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 IF(? IS NULL, NULL, FROM_UNIXTIME(? / 1000)),
+                 FROM_UNIXTIME(? / 1000),
+                 IF(? IS NULL, NULL, FROM_UNIXTIME(? / 1000)))`,
         [
           row.id,
           row.campaignId,
@@ -135,9 +149,11 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
           row.replyKind,
           row.autoReplyStatus,
           row.autoReplyError,
-          row.sendAfter == null ? null : new Date(row.sendAfter),
+          row.sendAfter,
+          row.sendAfter,
           row.repliedAt,
-          row.autoReplyAt == null ? null : new Date(row.autoReplyAt),
+          row.autoReplyAt,
+          row.autoReplyAt,
         ],
       );
       return "inserted";
@@ -159,10 +175,12 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
   async reserveAutoReply(id, status, sendAfter) {
     const [header] = await pool.query(
       `UPDATE whatsapp_campaign_replies
-       SET auto_reply_status = ?, send_after = ?, auto_reply_error = NULL, updated_at = CURRENT_TIMESTAMP
+       SET auto_reply_status = ?,
+           send_after = IF(? IS NULL, NULL, FROM_UNIXTIME(? / 1000)),
+           auto_reply_error = NULL, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?
          AND auto_reply_status IN ('none', 'skipped', 'skipped_disabled', 'waiting_text')`,
-      [status, sendAfter == null ? null : new Date(sendAfter), id],
+      [status, sendAfter, sendAfter, id],
     );
     return affectedRows(header) === 1;
   },
@@ -176,7 +194,10 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
   },
   async listWaitingYesReplies(campaignId, sinceMs) {
     const [rows] = await pool.query(
-      `SELECT p.*
+      `SELECT p.*,
+              UNIX_TIMESTAMP(p.send_after) AS send_after_unix,
+              UNIX_TIMESTAMP(p.replied_at) AS replied_at_unix,
+              UNIX_TIMESTAMP(p.auto_reply_at) AS auto_reply_at_unix
        FROM whatsapp_campaign_replies p
        INNER JOIN whatsapp_campaign_recipients r ON r.id = p.recipient_id
        WHERE p.campaign_id = ?
@@ -191,7 +212,11 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
   },
   async listDueAutoReplies(now, limit) {
     const [rows] = await pool.query(
-      `SELECT * FROM whatsapp_campaign_replies
+      `SELECT *,
+              UNIX_TIMESTAMP(send_after) AS send_after_unix,
+              UNIX_TIMESTAMP(replied_at) AS replied_at_unix,
+              UNIX_TIMESTAMP(auto_reply_at) AS auto_reply_at_unix
+       FROM whatsapp_campaign_replies
        WHERE auto_reply_status = 'pending'
          AND send_after IS NOT NULL
          AND send_after <= FROM_UNIXTIME(? / 1000)
@@ -209,7 +234,14 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
       [id],
     );
     if (affectedRows(header) !== 1) return null;
-    const [rows] = await pool.query("SELECT * FROM whatsapp_campaign_replies WHERE id = ? LIMIT 1", [id]);
+    const [rows] = await pool.query(
+      `SELECT *,
+              UNIX_TIMESTAMP(send_after) AS send_after_unix,
+              UNIX_TIMESTAMP(replied_at) AS replied_at_unix,
+              UNIX_TIMESTAMP(auto_reply_at) AS auto_reply_at_unix
+       FROM whatsapp_campaign_replies WHERE id = ? LIMIT 1`,
+      [id],
+    );
     const row = asRows(rows)[0];
     return row ? mapReply(row) : null;
   },
