@@ -58,6 +58,8 @@ const ACTION_LABELS: Record<string, string> = {
   split_cleared: "Desfez a divisão",
   motoboy: "Marcou Motoboy",
   motoboy_pix_split: "Motoboy: Pix só da entrega, resto na chegada",
+  label_stock_exited: "Estoque baixado pela Yuri",
+  label_stock_waived: "Etiqueta saiu sem baixar estoque (Yuri)",
 };
 
 const POOL_LABELS: Record<string, string> = {
@@ -70,6 +72,8 @@ const POOL_LABELS: Record<string, string> = {
 function actorLabel(event: OrderHistoryEvent): string {
   const name = String(event.actorUsername || "").trim();
   const type = String(event.actorType || "").trim().toLowerCase();
+  // O aviso de etiqueta da Yuri grava o autor "yury" (só texto na tela, o dado salvo não muda).
+  if (type === "webhook" && /^yur[iy]$/i.test(name)) return "Sistema Yuri";
   if (name) return name;
   if (type === "webhook") return "PIX";
   if (type === "system") return "sistema";
@@ -86,7 +90,8 @@ function payloadText(event: OrderHistoryEvent): string {
   const toStatus = String(payload.toStatus || "").trim();
   const barcode = String(payload.barcode || payload.trackingCode || "").trim();
   const carrier = String(payload.carrier || payload.deliveryMode || payload.shippingCompany || "").trim();
-  const pool = String(payload.pool || "").trim();
+  const isLabelStock = event.action === "label_stock_exited" || event.action === "label_stock_waived";
+  const pool = String(payload.pool || (isLabelStock ? payload.warehouse : "") || "").trim();
   const group = String(payload.group || "").trim();
   const amount = payload.amount != null ? Number(payload.amount) : null;
   const parts: string[] = [];
