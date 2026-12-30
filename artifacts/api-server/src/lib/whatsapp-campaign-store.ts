@@ -9,8 +9,7 @@ import {
   previewCampaignContacts,
   type CampaignContactInput,
   type CampaignInstanceKey,
-      type CampaignPacing,
-  
+  type CampaignPacing,
   type CampaignPreview,
   type CampaignStatus,
 } from "./whatsapp-campaign-core";
@@ -578,29 +577,3 @@ export async function updateCampaignDetails(
   );
   return affectedRows(header) > 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
