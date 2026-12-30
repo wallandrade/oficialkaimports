@@ -2,14 +2,16 @@ import crypto from "node:crypto";
 import { renderCampaignMessage, type CampaignInstanceKey } from "./whatsapp-campaign-core";
 import {
   CAMPAIGN_AUTO_REPLY_STALE_MS,
-  campaignAutoReplyAlreadyClaimed,
+  CAMPAIGN_REPLY_WINDOW_MS,
+  campaignAutoReplyCanReserve,
   campaignAutoReplyDelayMs,
+  campaignAutoReplyReserved,
   campaignPhoneVariants,
   campaignReplySnippet,
   classifyCampaignReply,
+  nextCampaignAutoReplyWaitStatus,
   parseCampaignInbound,
   pickCampaignForReply,
-  shouldQueueCampaignAutoReply,
   type CampaignAutoReplyStatus,
   type CampaignReplyCandidate,
   type CampaignReplyKind,
@@ -36,12 +38,15 @@ export type CampaignReplyStore = {
   findReplyByMessageId(messageId: string): Promise<CampaignReplyRow | null>;
   findReplyByRecipient(campaignId: string, recipientId: string): Promise<CampaignReplyRow | null>;
   insertReply(row: CampaignReplyRow): Promise<"inserted" | "duplicate">;
-  updateReply(row: CampaignReplyRow): Promise<void>;
+  updateReplyMeta(row: Pick<CampaignReplyRow, "id" | "inboundMessageId" | "replyText" | "replyKind" | "repliedAt">): Promise<void>;
+  reserveAutoReply(id: string, status: CampaignAutoReplyStatus, sendAfter: number | null): Promise<boolean>;
+  releaseClaimToWait(id: string, status: "skipped_disabled" | "waiting_text"): Promise<void>;
   listDueAutoReplies(now: number, limit: number): Promise<CampaignReplyRow[]>;
   claimAutoReply(id: string): Promise<CampaignReplyRow | null>;
   markAutoReplySent(id: string, now: number): Promise<void>;
   markAutoReplyFailed(id: string, error: string, now: number): Promise<void>;
   failStaleAutoReplySending(staleBefore: number): Promise<number>;
+  listWaitingYesReplies(campaignId: string, sinceMs: number): Promise<CampaignReplyRow[]>;
   loadAutoReplyPayload(campaignId: string, recipientId: string): Promise<{
     instanceKey: CampaignInstanceKey;
     phone: string;
@@ -100,14 +105,14 @@ export async function handleCampaignInbound(input: {
 
   const kind = classifyCampaignReply(parsed.text, picked.autoReplyKeywords);
   const snippet = campaignReplySnippet(parsed.text);
-  const existing = await store.findReplyByRecipient(picked.campaignId, picked.recipientId);
-  const alreadyClaimed = campaignAutoReplyAlreadyClaimed(existing?.autoReplyStatus);
-  const queue = shouldQueueCampaignAutoReply({
+  let existing = await store.findReplyByRecipient(picked.campaignId, picked.recipientId);
+  const waitStatus = nextCampaignAutoReplyWaitStatus({
     kind,
     autoReplyEnabled: picked.autoReplyEnabled,
-    alreadyClaimed,
+    autoReplyMessage: picked.autoReplyMessage,
+    instanceKey: picked.instanceKey,
   });
-  const delay = queue ? campaignAutoReplyDelayMs(input.random) : 0;
+  const delay = waitStatus === "pending" ? campaignAutoReplyDelayMs(input.random) : 0;
 
   if (!existing) {
     const inserted = await store.insertReply({
@@ -119,31 +124,45 @@ export async function handleCampaignInbound(input: {
       inboundMessageId: parsed.messageId,
       replyText: snippet,
       replyKind: kind,
-      autoReplyStatus: queue ? "pending" : "none",
+      autoReplyStatus: waitStatus || "none",
       autoReplyError: null,
-      sendAfter: queue ? now + delay : null,
+      sendAfter: waitStatus === "pending" ? now + delay : null,
       repliedAt: now,
       autoReplyAt: null,
     });
-    if (inserted === "duplicate") return { recorded: true, queued: false, ignore: "duplicate" };
-    return { recorded: true, queued: queue, ignore: null };
+    if (inserted === "inserted") {
+      return { recorded: true, queued: waitStatus === "pending", ignore: null };
+    }
+    existing = await store.findReplyByRecipient(picked.campaignId, picked.recipientId);
+    if (!existing) return { recorded: true, queued: false, ignore: "duplicate" };
   }
 
-  const next: CampaignReplyRow = {
-    ...existing,
+  const keepYes = existing.replyKind === "yes" || kind === "yes";
+  await store.updateReplyMeta({
+    id: existing.id,
     inboundMessageId: parsed.messageId || existing.inboundMessageId,
-    replyText: snippet,
-    replyKind: existing.replyKind === "yes" ? "yes" : kind,
-    autoReplyStatus: queue ? "pending" : existing.autoReplyStatus,
-    sendAfter: queue ? now + delay : existing.sendAfter,
+    replyText: existing.replyKind === "yes" && kind === "other" ? existing.replyText : snippet,
+    replyKind: keepYes ? "yes" : kind,
     repliedAt: now,
-  };
-  if (existing.replyKind === "yes" && kind === "other" && alreadyClaimed) {
-    next.replyKind = "yes";
-    next.replyText = existing.replyText;
+  });
+  let queued = false;
+  if (keepYes && campaignAutoReplyCanReserve(existing.autoReplyStatus)) {
+    const nextWait = nextCampaignAutoReplyWaitStatus({
+      kind: "yes",
+      autoReplyEnabled: picked.autoReplyEnabled,
+      autoReplyMessage: picked.autoReplyMessage,
+      instanceKey: picked.instanceKey,
+    });
+    if (nextWait) {
+      queued = await store.reserveAutoReply(
+        existing.id,
+        nextWait,
+        nextWait === "pending" ? now + delay : null,
+      );
+      queued = queued && nextWait === "pending";
+    }
   }
-  await store.updateReply(next);
-  return { recorded: true, queued: queue, ignore: null };
+  return { recorded: true, queued, ignore: null };
 }
 
 export async function processDueCampaignAutoReplies(input: {
@@ -162,15 +181,11 @@ export async function processDueCampaignAutoReplies(input: {
     if (!claimed) continue;
     const payload = await store.loadAutoReplyPayload(claimed.campaignId, claimed.recipientId);
     if (!payload || !payload.enabled) {
-      await store.markAutoReplyFailed(claimed.id, "auto_reply_desligada", now);
+      await store.releaseClaimToWait(claimed.id, "skipped_disabled");
       continue;
     }
     if (!payload.message.trim()) {
-      await store.updateReply({
-        ...claimed,
-        autoReplyStatus: "pending",
-        sendAfter: now + 15_000,
-      });
+      await store.releaseClaimToWait(claimed.id, "waiting_text");
       continue;
     }
     const rendered = renderCampaignMessage(payload.message, payload.name);
@@ -187,6 +202,27 @@ export async function processDueCampaignAutoReplies(input: {
     }
   }
   return sentCount;
+}
+
+export async function requeueWaitingCampaignAutoReplies(input: {
+  campaignId: string;
+  enabled: boolean;
+  message: string;
+  store?: CampaignReplyStore;
+  now?: number;
+  random?: () => number;
+}): Promise<number> {
+  if (!input.enabled || !String(input.message || "").trim()) return 0;
+  const store = input.store ?? await productionStore();
+  const now = input.now ?? Date.now();
+  const waiting = await store.listWaitingYesReplies(input.campaignId, now - CAMPAIGN_REPLY_WINDOW_MS);
+  let queued = 0;
+  for (const row of waiting) {
+    if (!campaignAutoReplyCanReserve(row.autoReplyStatus) || campaignAutoReplyReserved(row.autoReplyStatus)) continue;
+    const reserved = await store.reserveAutoReply(row.id, "pending", now + campaignAutoReplyDelayMs(input.random));
+    if (reserved) queued += 1;
+  }
+  return queued;
 }
 
 export async function runCampaignAutoReplyTick(now = Date.now()): Promise<void> {

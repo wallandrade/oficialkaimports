@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
+  campaignAutoReplyChannelReady,
   campaignPreviewPayload,
   campaignScheduleBlocked,
   isCurrentPreviewRequest,
@@ -74,6 +75,8 @@ const AUTO_REPLY_STATUS_LABEL: Record<string, string> = {
   sent: "enviada",
   failed: "falhou",
   skipped: "não enviada",
+  skipped_disabled: "aguardando ligar",
+  waiting_text: "aguardando texto",
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -277,7 +280,7 @@ export function WhatsappCampaignPanel() {
           windowStart,
           windowEnd,
           consecutiveFailureThreshold: Number(failureThreshold),
-          autoReplyEnabled,
+          autoReplyEnabled: campaignAutoReplyChannelReady(instanceKey) ? autoReplyEnabled : false,
           autoReplyMessage,
           autoReplyKeywords,
         }),
@@ -465,31 +468,39 @@ export function WhatsappCampaignPanel() {
 
         <div className="rounded-lg border border-border/60 p-3 space-y-3">
           <h4 className="font-medium">Resposta automática</h4>
-          <p className="text-sm text-muted-foreground">
-            Se a pessoa responder com uma palavra de sim, o mesmo canal manda o texto abaixo. Dá para preencher depois, mesmo com o disparo já agendado.
-          </p>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={autoReplyEnabled} onChange={(e) => setAutoReplyEnabled(e.target.checked)} />
-            Ligar resposta automática
-          </label>
-          <label className="block text-sm">
-            Texto da resposta (use {"{nome}"} se quiser)
-            <textarea
-              className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
-              value={autoReplyMessage}
-              maxLength={4096}
-              onChange={(e) => setAutoReplyMessage(e.target.value)}
-              placeholder="Cole aqui o link do grupo ou a segunda mensagem"
-            />
-          </label>
-          <label className="block text-sm">
-            Palavras que contam como sim
-            <input
-              className="mt-1 w-full rounded-md border px-3 py-2"
-              value={autoReplyKeywords}
-              onChange={(e) => setAutoReplyKeywords(e.target.value)}
-            />
-          </label>
+          {campaignAutoReplyChannelReady(instanceKey) ? (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Se a pessoa responder com uma palavra de sim, o Ka bot manda o texto abaixo. Dá para preencher depois, mesmo com o disparo já agendado.
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={autoReplyEnabled} onChange={(e) => setAutoReplyEnabled(e.target.checked)} />
+                Ligar resposta automática
+              </label>
+              <label className="block text-sm">
+                Texto da resposta (use {"{nome}"} se quiser)
+                <textarea
+                  className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
+                  value={autoReplyMessage}
+                  maxLength={4096}
+                  onChange={(e) => setAutoReplyMessage(e.target.value)}
+                  placeholder="Cole aqui o link do grupo ou a segunda mensagem"
+                />
+              </label>
+              <label className="block text-sm">
+                Palavras que contam como sim
+                <input
+                  className="mt-1 w-full rounded-md border px-3 py-2"
+                  value={autoReplyKeywords}
+                  onChange={(e) => setAutoReplyKeywords(e.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <p className="text-sm text-amber-700">
+              A resposta automática só funciona no canal Ka bot. Troque o canal para ligar essa opção.
+            </p>
+          )}
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -583,28 +594,36 @@ export function WhatsappCampaignPanel() {
           </p>
           <div className="rounded-lg border border-border/60 p-3 space-y-3">
             <h4 className="font-medium">Resposta automática</h4>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={detailAutoReplyEnabled} onChange={(e) => setDetailAutoReplyEnabled(e.target.checked)} />
-              Ligar resposta automática
-            </label>
-            <label className="block text-sm">
-              Texto da resposta (use {"{nome}"} se quiser)
-              <textarea
-                className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
-                value={detailAutoReplyMessage}
-                maxLength={4096}
-                onChange={(e) => setDetailAutoReplyMessage(e.target.value)}
-              />
-            </label>
-            <label className="block text-sm">
-              Palavras que contam como sim
-              <input
-                className="mt-1 w-full rounded-md border px-3 py-2"
-                value={detailAutoReplyKeywords}
-                onChange={(e) => setDetailAutoReplyKeywords(e.target.value)}
-              />
-            </label>
-            <Button type="button" disabled={busy} onClick={() => void saveAutoReply(detail.campaign.id)}>Salvar resposta automática</Button>
+            {campaignAutoReplyChannelReady(detail.campaign.instanceKey) ? (
+              <>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={detailAutoReplyEnabled} onChange={(e) => setDetailAutoReplyEnabled(e.target.checked)} />
+                  Ligar resposta automática
+                </label>
+                <label className="block text-sm">
+                  Texto da resposta (use {"{nome}"} se quiser)
+                  <textarea
+                    className="mt-1 w-full min-h-24 rounded-md border px-3 py-2"
+                    value={detailAutoReplyMessage}
+                    maxLength={4096}
+                    onChange={(e) => setDetailAutoReplyMessage(e.target.value)}
+                  />
+                </label>
+                <label className="block text-sm">
+                  Palavras que contam como sim
+                  <input
+                    className="mt-1 w-full rounded-md border px-3 py-2"
+                    value={detailAutoReplyKeywords}
+                    onChange={(e) => setDetailAutoReplyKeywords(e.target.value)}
+                  />
+                </label>
+                <Button type="button" disabled={busy} onClick={() => void saveAutoReply(detail.campaign.id)}>Salvar resposta automática</Button>
+              </>
+            ) : (
+              <p className="text-sm text-amber-700">
+                A resposta automática só funciona no canal Ka bot. Este disparo saiu por outro canal.
+              </p>
+            )}
           </div>
           <div className="max-h-80 overflow-auto text-sm">
             <table className="w-full">

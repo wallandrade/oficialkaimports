@@ -2121,7 +2121,13 @@ async function ensureWhatsappCampaignTables(databaseName: string): Promise<void>
       ADD KEY whatsapp_campaign_recipients_sent_phone (phone, status, sent_at)
     `);
   }
-  if (await tableExists("whatsapp_campaign_replies", databaseName)) return;
+  if (await tableExists("whatsapp_campaign_replies", databaseName)) {
+    await pool.query(`
+      ALTER TABLE whatsapp_campaign_replies
+      MODIFY COLUMN auto_reply_status VARCHAR(24) NOT NULL DEFAULT 'none'
+    `);
+    return;
+  }
   await pool.query(`
     CREATE TABLE whatsapp_campaign_replies (
       id VARCHAR(64) NOT NULL,
@@ -2132,7 +2138,7 @@ async function ensureWhatsappCampaignTables(databaseName: string): Promise<void>
       inbound_message_id VARCHAR(160) NULL,
       reply_text VARCHAR(280) NOT NULL,
       reply_kind VARCHAR(16) NOT NULL,
-      auto_reply_status VARCHAR(16) NOT NULL DEFAULT 'none',
+      auto_reply_status VARCHAR(24) NOT NULL DEFAULT 'none',
       auto_reply_error VARCHAR(160) NULL,
       send_after TIMESTAMP NULL,
       replied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

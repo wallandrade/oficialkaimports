@@ -7,6 +7,7 @@
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Status da resposta automática só avança | `whatsapp_campaign_replies.auto_reply_status` aceita `skipped_disabled` e `waiting_text` (`VARCHAR(24)`). `reserveAutoReply` só sai de espera. PATCH da resposta automática reabre sins em espera. Salvar sem mudança confere a linha, não o `affectedRows` | Unique campanha+contato. Sem n8n |
 | 2026-12-30 | Resposta automática dos disparos | Colunas `auto_reply_*` em `whatsapp_campaigns` e tabela `whatsapp_campaign_replies` (único campanha+contato e `inbound_message_id`). Boot altera se faltar. `POST /api/whatsapp/campaigns/inbound/:secret` (ou header `x-zapi-campaign-webhook-secret`). `PATCH /api/admin/whatsapp/campaigns/:id/auto-reply`. O job de 15 s também envia a resposta pendente | `POST /api/whatsapp/support/inbound`. Fila de 10 min. Sem n8n |
 | 2026-12-30 | Leitor XLSX dos disparos em `whatsapp-campaign-xlsx.ts` | Zip pelo diretório central, XML com ou sem prefixo, primeira aba via `workbook.xml` + rels. Sem pacote novo | Schema, job e rotas de campanha. Sem coluna nova |
 | 2026-12-29 | Tabelas `whatsapp_campaigns` e `whatsapp_campaign_recipients` | Schema Drizzle em `whatsapp-outbound-queue.ts` e o boot (`runtime-schema` cria se não existir). Job `startWhatsappCampaignJob` a cada 15 s, com `GET_LOCK` por campanha. Rotas `/api/admin/whatsapp/campaigns*`. Aba **Disparos agendados** | Fila `whatsapp_outbound_queue` e o ritmo de 10 min. Sem coluna nova nas tabelas antigas |

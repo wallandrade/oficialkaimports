@@ -33,7 +33,15 @@ function stampMs(value: unknown): number | null {
 
 function asStatus(value: unknown): CampaignAutoReplyStatus {
   const status = String(value || "none");
-  if (status === "pending" || status === "sending" || status === "sent" || status === "failed" || status === "skipped") {
+  if (
+    status === "pending"
+    || status === "sending"
+    || status === "sent"
+    || status === "failed"
+    || status === "skipped"
+    || status === "skipped_disabled"
+    || status === "waiting_text"
+  ) {
     return status;
   }
   return "none";
@@ -138,24 +146,48 @@ export const mysqlCampaignReplyStore: CampaignReplyStore = {
       throw err;
     }
   },
-  async updateReply(row) {
+  async updateReplyMeta(row) {
     await pool.query(
       `UPDATE whatsapp_campaign_replies
        SET inbound_message_id = COALESCE(?, inbound_message_id),
-           reply_text = ?, reply_kind = ?, auto_reply_status = ?, auto_reply_error = ?,
-           send_after = ?, replied_at = FROM_UNIXTIME(? / 1000), updated_at = CURRENT_TIMESTAMP
+           reply_text = ?, reply_kind = ?, replied_at = FROM_UNIXTIME(? / 1000),
+           updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [
-        row.inboundMessageId,
-        row.replyText,
-        row.replyKind,
-        row.autoReplyStatus,
-        row.autoReplyError,
-        row.sendAfter == null ? null : new Date(row.sendAfter),
-        row.repliedAt,
-        row.id,
-      ],
+      [row.inboundMessageId, row.replyText, row.replyKind, row.repliedAt, row.id],
     );
+  },
+  async reserveAutoReply(id, status, sendAfter) {
+    const [header] = await pool.query(
+      `UPDATE whatsapp_campaign_replies
+       SET auto_reply_status = ?, send_after = ?, auto_reply_error = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?
+         AND auto_reply_status IN ('none', 'skipped', 'skipped_disabled', 'waiting_text')`,
+      [status, sendAfter == null ? null : new Date(sendAfter), id],
+    );
+    return affectedRows(header) === 1;
+  },
+  async releaseClaimToWait(id, status) {
+    await pool.query(
+      `UPDATE whatsapp_campaign_replies
+       SET auto_reply_status = ?, send_after = NULL, auto_reply_error = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND auto_reply_status = 'sending'`,
+      [status, id],
+    );
+  },
+  async listWaitingYesReplies(campaignId, sinceMs) {
+    const [rows] = await pool.query(
+      `SELECT p.*
+       FROM whatsapp_campaign_replies p
+       INNER JOIN whatsapp_campaign_recipients r ON r.id = p.recipient_id
+       WHERE p.campaign_id = ?
+         AND p.reply_kind = 'yes'
+         AND p.auto_reply_status IN ('none', 'skipped', 'skipped_disabled', 'waiting_text')
+         AND r.status = 'sent'
+         AND r.sent_at IS NOT NULL
+         AND r.sent_at >= FROM_UNIXTIME(? / 1000)`,
+      [campaignId, sinceMs],
+    );
+    return asRows(rows).map(mapReply);
   },
   async listDueAutoReplies(now, limit) {
     const [rows] = await pool.query(

@@ -33,7 +33,15 @@ export const DEFAULT_CAMPAIGN_YES_KEYWORDS = [
 ] as const;
 
 export type CampaignReplyKind = "yes" | "other";
-export type CampaignAutoReplyStatus = "none" | "pending" | "sending" | "sent" | "failed" | "skipped";
+export type CampaignAutoReplyStatus =
+  | "none"
+  | "pending"
+  | "sending"
+  | "sent"
+  | "failed"
+  | "skipped"
+  | "skipped_disabled"
+  | "waiting_text";
 
 export type CampaignAutoReplyConfig = {
   enabled: boolean;
@@ -349,6 +357,31 @@ export function campaignAutoReplyDelayMs(random: () => number = Math.random): nu
   );
 }
 
+export function campaignAutoReplySupported(instanceKey: string | null | undefined): boolean {
+  return String(instanceKey || "").trim() === "ka_bot";
+}
+
+export function campaignAutoReplyReserved(status: string | null | undefined): boolean {
+  return status === "pending" || status === "sending" || status === "sent" || status === "failed";
+}
+
+export function campaignAutoReplyCanReserve(status: string | null | undefined): boolean {
+  return !status || status === "none" || status === "skipped_disabled" || status === "waiting_text" || status === "skipped";
+}
+
+export function nextCampaignAutoReplyWaitStatus(input: {
+  kind: CampaignReplyKind;
+  autoReplyEnabled: boolean;
+  autoReplyMessage: string;
+  instanceKey: string;
+}): CampaignAutoReplyStatus | null {
+  if (input.kind !== "yes") return null;
+  if (!campaignAutoReplySupported(input.instanceKey)) return null;
+  if (!input.autoReplyEnabled) return "skipped_disabled";
+  if (!String(input.autoReplyMessage || "").trim()) return "waiting_text";
+  return "pending";
+}
+
 export function shouldQueueCampaignAutoReply(input: {
   kind: CampaignReplyKind;
   autoReplyEnabled: boolean;
@@ -358,7 +391,11 @@ export function shouldQueueCampaignAutoReply(input: {
 }
 
 export function campaignAutoReplyAlreadyClaimed(status: string | null | undefined): boolean {
-  return status === "pending" || status === "sending" || status === "sent" || status === "failed" || status === "skipped";
+  return campaignAutoReplyReserved(status);
+}
+
+export function campaignAutoReplySaveFound(row: unknown): boolean {
+  return Boolean(row && typeof row === "object");
 }
 
 export function campaignInstanceFromUnknown(value: unknown): CampaignInstanceKey {

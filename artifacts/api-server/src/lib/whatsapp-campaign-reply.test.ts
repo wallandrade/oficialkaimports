@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_CAMPAIGN_YES_KEYWORDS, type CampaignReplyCandidate } from "./whatsapp-campaign-reply-core";
+import {
+  campaignAutoReplyCanReserve,
+  campaignAutoReplyReserved,
+  campaignAutoReplySaveFound,
+  campaignAutoReplySupported,
+  DEFAULT_CAMPAIGN_YES_KEYWORDS,
+  nextCampaignAutoReplyWaitStatus,
+  type CampaignAutoReplyStatus,
+  type CampaignReplyCandidate,
+} from "./whatsapp-campaign-reply-core";
 import {
   handleCampaignInbound,
   processDueCampaignAutoReplies,
+  requeueWaitingCampaignAutoReplies,
   type CampaignReplyRow,
   type CampaignReplyStore,
 } from "./whatsapp-campaign-reply";
@@ -13,6 +23,7 @@ class MemoryReplyStore implements CampaignReplyStore {
   replies: CampaignReplyRow[] = [];
   payloads = new Map<string, { instanceKey: "ka_bot"; phone: string; name: string | null; enabled: boolean; message: string }>();
   sends: Array<{ phone: string; message: string }> = [];
+  raceInsertOther = false;
 
   async findSentCandidates(phoneVariants: string[], sinceMs: number): Promise<CampaignReplyCandidate[]> {
     return this.candidates.filter((item) => phoneVariants.includes(item.phone) && item.sentAt >= sinceMs);
@@ -24,6 +35,19 @@ class MemoryReplyStore implements CampaignReplyStore {
     return this.replies.find((item) => item.campaignId === campaignId && item.recipientId === recipientId) || null;
   }
   async insertReply(row: CampaignReplyRow): Promise<"inserted" | "duplicate"> {
+    if (this.raceInsertOther && this.replies.length === 0) {
+      this.replies.push({
+        ...row,
+        id: "race-other",
+        inboundMessageId: "msg-other-race",
+        replyText: "depois",
+        replyKind: "other",
+        autoReplyStatus: "none",
+        sendAfter: null,
+      });
+      this.raceInsertOther = false;
+      return "duplicate";
+    }
     if (this.replies.some((item) => item.campaignId === row.campaignId && item.recipientId === row.recipientId)) {
       return "duplicate";
     }
@@ -33,9 +57,30 @@ class MemoryReplyStore implements CampaignReplyStore {
     this.replies.push({ ...row });
     return "inserted";
   }
-  async updateReply(row: CampaignReplyRow): Promise<void> {
-    const index = this.replies.findIndex((item) => item.id === row.id);
-    if (index >= 0) this.replies[index] = { ...row };
+  async updateReplyMeta(row: Pick<CampaignReplyRow, "id" | "inboundMessageId" | "replyText" | "replyKind" | "repliedAt">): Promise<void> {
+    const current = this.replies.find((item) => item.id === row.id);
+    if (!current) return;
+    current.inboundMessageId = row.inboundMessageId || current.inboundMessageId;
+    current.replyText = row.replyText;
+    current.replyKind = row.replyKind;
+    current.repliedAt = row.repliedAt;
+  }
+  async reserveAutoReply(id: string, status: CampaignAutoReplyStatus, sendAfter: number | null): Promise<boolean> {
+    const row = this.replies.find((item) => item.id === id);
+    if (!row || !campaignAutoReplyCanReserve(row.autoReplyStatus) || campaignAutoReplyReserved(row.autoReplyStatus)) {
+      return false;
+    }
+    row.autoReplyStatus = status;
+    row.sendAfter = sendAfter;
+    row.autoReplyError = null;
+    return true;
+  }
+  async releaseClaimToWait(id: string, status: "skipped_disabled" | "waiting_text"): Promise<void> {
+    const row = this.replies.find((item) => item.id === id);
+    if (!row || row.autoReplyStatus !== "sending") return;
+    row.autoReplyStatus = status;
+    row.sendAfter = null;
+    row.autoReplyError = null;
   }
   async listDueAutoReplies(now: number): Promise<CampaignReplyRow[]> {
     return this.replies.filter((item) => item.autoReplyStatus === "pending" && (item.sendAfter || 0) <= now);
@@ -63,12 +108,19 @@ class MemoryReplyStore implements CampaignReplyStore {
   async failStaleAutoReplySending(): Promise<number> {
     return 0;
   }
+  async listWaitingYesReplies(campaignId: string): Promise<CampaignReplyRow[]> {
+    return this.replies.filter((item) => (
+      item.campaignId === campaignId
+      && item.replyKind === "yes"
+      && campaignAutoReplyCanReserve(item.autoReplyStatus)
+    ));
+  }
   async loadAutoReplyPayload(campaignId: string, recipientId: string) {
     return this.payloads.get(`${campaignId}:${recipientId}`) || null;
   }
 }
 
-function seed(store: MemoryReplyStore, now: number, phone = "552180666452") {
+function seed(store: MemoryReplyStore, now: number, phone = "552180666452", enabled = true, message = "Oi {nome}, entra: https://chat.whatsapp.com/abc") {
   store.candidates.push({
     campaignId: "camp-1",
     recipientId: "rec-1",
@@ -77,16 +129,16 @@ function seed(store: MemoryReplyStore, now: number, phone = "552180666452") {
     name: "Ana",
     instanceKey: "ka_bot",
     sentAt: now - 60_000,
-    autoReplyEnabled: true,
-    autoReplyMessage: "Oi {nome}, entra: https://chat.whatsapp.com/abc",
+    autoReplyEnabled: enabled,
+    autoReplyMessage: message,
     autoReplyKeywords: [...DEFAULT_CAMPAIGN_YES_KEYWORDS],
   });
   store.payloads.set("camp-1:rec-1", {
     instanceKey: "ka_bot",
     phone,
     name: "Ana",
-    enabled: true,
-    message: "Oi {nome}, entra: https://chat.whatsapp.com/abc",
+    enabled,
+    message,
   });
 }
 
@@ -135,6 +187,143 @@ test("sim grava a resposta e o webhook repetido não agenda outro envio", async 
   });
   assert.equal(otherId.queued, false);
   assert.equal(store.replies[0]?.autoReplyStatus, "pending");
+});
+
+test("mensagem posterior não devolve status reservado ou enviado para pending", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now);
+  await handleCampaignInbound({
+    body: inbound("5521980666452", "sim", "msg-sent"),
+    store,
+    now,
+    random: () => 0,
+    expectedInstanceId: "ka-inst",
+  });
+  await processDueCampaignAutoReplies({
+    store,
+    now: now + 5_000,
+    send: async (input) => {
+      store.sends.push({ phone: input.phone, message: input.message });
+      return { ok: true };
+    },
+  });
+  assert.equal(store.replies[0]?.autoReplyStatus, "sent");
+  await handleCampaignInbound({
+    body: inbound("5521980666452", "sim de novo", "msg-later"),
+    store,
+    now: now + 6_000,
+    expectedInstanceId: "ka-inst",
+  });
+  assert.equal(store.replies[0]?.autoReplyStatus, "sent");
+  const again = await processDueCampaignAutoReplies({
+    store,
+    now: now + 30_000,
+    send: async (input) => {
+      store.sends.push({ phone: input.phone, message: input.message });
+      return { ok: true };
+    },
+  });
+  assert.equal(again, 0);
+  assert.equal(store.sends.length, 1);
+});
+
+test("corrida de duas primeiras mensagens não perde o sim", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now);
+  store.raceInsertOther = true;
+  const result = await handleCampaignInbound({
+    body: inbound("5521980666452", "sim", "msg-yes-race"),
+    store,
+    now,
+    random: () => 0,
+    expectedInstanceId: "ka-inst",
+  });
+  assert.equal(result.recorded, true);
+  assert.equal(result.queued, true);
+  assert.equal(store.replies[0]?.replyKind, "yes");
+  assert.equal(store.replies[0]?.autoReplyStatus, "pending");
+});
+
+test("desligar a resposta automática não marca falha e religar reenvia o sim", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now, "552180666452", false, "Oi {nome}");
+  await handleCampaignInbound({
+    body: inbound("552180666452", "sim", "msg-off"),
+    store,
+    now,
+    expectedInstanceId: "ka-inst",
+  });
+  assert.equal(store.replies[0]?.autoReplyStatus, "skipped_disabled");
+  store.candidates[0]!.autoReplyEnabled = true;
+  store.payloads.set("camp-1:rec-1", {
+    instanceKey: "ka_bot",
+    phone: "552180666452",
+    name: "Ana",
+    enabled: true,
+    message: "Oi {nome}",
+  });
+  const queued = await requeueWaitingCampaignAutoReplies({
+    campaignId: "camp-1",
+    enabled: true,
+    message: "Oi {nome}",
+    store,
+    now: now + 1_000,
+    random: () => 0,
+  });
+  assert.equal(queued, 1);
+  assert.equal(store.replies[0]?.autoReplyStatus, "pending");
+  const sent = await processDueCampaignAutoReplies({
+    store,
+    now: now + 10_000,
+    send: async (input) => {
+      store.sends.push({ phone: input.phone, message: input.message });
+      return { ok: true };
+    },
+  });
+  assert.equal(sent, 1);
+  assert.equal(store.replies[0]?.autoReplyStatus, "sent");
+});
+
+test("sim com texto vazio espera e sai quando o texto é salvo", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now, "552180666452", true, "");
+  await handleCampaignInbound({
+    body: inbound("552180666452", "quero", "msg-empty"),
+    store,
+    now,
+    expectedInstanceId: "ka-inst",
+  });
+  assert.equal(store.replies[0]?.autoReplyStatus, "waiting_text");
+  store.candidates[0]!.autoReplyMessage = "Link do grupo";
+  store.payloads.set("camp-1:rec-1", {
+    instanceKey: "ka_bot",
+    phone: "552180666452",
+    name: "Ana",
+    enabled: true,
+    message: "Link do grupo",
+  });
+  await requeueWaitingCampaignAutoReplies({
+    campaignId: "camp-1",
+    enabled: true,
+    message: "Link do grupo",
+    store,
+    now: now + 1_000,
+    random: () => 0,
+  });
+  const sent = await processDueCampaignAutoReplies({
+    store,
+    now: now + 10_000,
+    send: async (input) => {
+      store.sends.push({ phone: input.phone, message: input.message });
+      return { ok: true };
+    },
+  });
+  assert.equal(sent, 1);
+  assert.equal(store.sends[0]?.message, "Link do grupo");
 });
 
 test("outra resposta só grava e não envia", async () => {
@@ -220,4 +409,23 @@ test("falha da Z-API marca a resposta automática como falha", async () => {
   });
   assert.equal(store.replies[0]?.autoReplyStatus, "failed");
   assert.equal(store.replies[0]?.autoReplyError, "http_500");
+});
+
+test("salvar sem mudança continua achando a campanha e o canal Ka bot", () => {
+  assert.equal(campaignAutoReplySaveFound({ id: "camp-1" }), true);
+  assert.equal(campaignAutoReplySaveFound(undefined), false);
+  assert.equal(campaignAutoReplySupported("ka_bot"), true);
+  assert.equal(campaignAutoReplySupported("main"), false);
+  assert.equal(nextCampaignAutoReplyWaitStatus({
+    kind: "yes",
+    autoReplyEnabled: false,
+    autoReplyMessage: "",
+    instanceKey: "ka_bot",
+  }), "skipped_disabled");
+  assert.equal(nextCampaignAutoReplyWaitStatus({
+    kind: "yes",
+    autoReplyEnabled: true,
+    autoReplyMessage: "",
+    instanceKey: "ka_bot",
+  }), "waiting_text");
 });

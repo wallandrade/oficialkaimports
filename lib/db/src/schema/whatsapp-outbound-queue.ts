@@ -83,7 +83,7 @@ export const whatsappCampaignRepliesTable = mysqlTable("whatsapp_campaign_replie
   inboundMessageId: varchar("inbound_message_id", { length: 160 }),
   replyText: varchar("reply_text", { length: 280 }).notNull(),
   replyKind: varchar("reply_kind", { length: 16 }).notNull(),
-  autoReplyStatus: varchar("auto_reply_status", { length: 16 }).notNull().default("none"),
+  autoReplyStatus: varchar("auto_reply_status", { length: 24 }).notNull().default("none"),
   autoReplyError: varchar("auto_reply_error", { length: 160 }),
   sendAfter: timestamp("send_after"),
   repliedAt: timestamp("replied_at").notNull().defaultNow(),

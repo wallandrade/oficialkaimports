@@ -32,8 +32,8 @@ import {
   sendCampaignTest,
   updateCampaignAutoReply,
 } from "../lib/whatsapp-campaign-store";
-import { authorizeCampaignWebhook, normalizeCampaignAutoReply } from "../lib/whatsapp-campaign-reply-core";
-import { handleCampaignInboundSafe } from "../lib/whatsapp-campaign-reply";
+import { authorizeCampaignWebhook, campaignAutoReplySupported, normalizeCampaignAutoReply } from "../lib/whatsapp-campaign-reply-core";
+import { handleCampaignInboundSafe, requeueWaitingCampaignAutoReplies } from "../lib/whatsapp-campaign-reply";
 
 const router: IRouter = Router();
 
@@ -235,7 +235,7 @@ router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin
       createdBy: scope.username || null,
       contacts: preview.contacts,
       autoReply: normalizeCampaignAutoReply({
-        enabled: body.autoReplyEnabled,
+        enabled: campaignAutoReplySupported(instance) ? body.autoReplyEnabled : false,
         message: body.autoReplyMessage,
         keywords: body.autoReplyKeywords,
       }),
@@ -323,12 +323,24 @@ router.patch("/admin/whatsapp/campaigns/:id/auto-reply", requireAdminAuth, requi
     res.status(400).json({ error: "INVALID_MESSAGE", message: "A resposta automática passou de 4096 caracteres." });
     return;
   }
+  if (autoReply.enabled && !campaignAutoReplySupported(current.instanceKey)) {
+    res.status(400).json({
+      error: "AUTO_REPLY_KA_BOT_ONLY",
+      message: "A resposta automática só funciona no canal Ka bot.",
+    });
+    return;
+  }
   try {
     const saved = await updateCampaignAutoReply(scope.tenantId, id, autoReply);
     if (!saved) {
       res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
       return;
     }
+    await requeueWaitingCampaignAutoReplies({
+      campaignId: id,
+      enabled: autoReply.enabled,
+      message: autoReply.message,
+    });
     const detail = await getCampaignDetail(scope.tenantId, id);
     res.json(detail);
   } catch {

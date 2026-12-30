@@ -12,6 +12,8 @@ import {
   type CampaignStatus,
 } from "./whatsapp-campaign-core";
 import {
+  campaignAutoReplySaveFound,
+  campaignAutoReplySupported,
   parseCampaignYesKeywords,
   serializeCampaignYesKeywords,
   type CampaignAutoReplyConfig,
@@ -280,7 +282,10 @@ export async function insertCampaign(input: {
   autoReply?: CampaignAutoReplyConfig;
 }): Promise<string> {
   const id = newId();
-  const autoReply = input.autoReply ?? { enabled: false, message: "", keywords: parseCampaignYesKeywords("") };
+  const requested = input.autoReply ?? { enabled: false, message: "", keywords: parseCampaignYesKeywords("") };
+  const autoReply = campaignAutoReplySupported(input.instanceKey)
+    ? requested
+    : { ...requested, enabled: false };
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -510,7 +515,7 @@ export async function updateCampaignAutoReply(
   id: string,
   autoReply: CampaignAutoReplyConfig,
 ): Promise<boolean> {
-  const [result] = await pool.query(
+  await pool.query(
     `UPDATE whatsapp_campaigns
      SET auto_reply_enabled = ?, auto_reply_message = ?, auto_reply_keywords = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ? AND tenant_id = ?`,
@@ -522,5 +527,9 @@ export async function updateCampaignAutoReply(
       tenantId,
     ],
   );
-  return affectedRows(result) === 1;
+  const [rows] = await pool.query(
+    "SELECT id FROM whatsapp_campaigns WHERE id = ? AND tenant_id = ? LIMIT 1",
+    [id, tenantId],
+  );
+  return campaignAutoReplySaveFound(asRows(rows)[0]);
 }
