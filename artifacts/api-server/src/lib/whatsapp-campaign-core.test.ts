@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  campaignBodyHasSource,
   campaignContactsMatch,
   campaignFeatureEnabled,
+  parseCampaignSource,
   isInsideSendWindow,
   nextWindowOpen,
   normalizeCampaignPhone,
@@ -68,6 +70,13 @@ test("agendar recusa lista diferente da conferida", () => {
   const preview = previewCampaignContacts(parseCampaignText("21980666452,Ka"));
   assert.equal(campaignContactsMatch(preview.contacts, [{ phone: "5521980666452", name: "Ka" }]), true);
   assert.equal(campaignContactsMatch(preview.contacts, [{ phone: "5511988887777", name: "Ka" }]), false);
+  const fromText = previewCampaignContacts(parseCampaignSource(
+    { text: "21980666452,Ka", contacts: [{ phone: "11988887777", name: "Ana" }] } as { text: string },
+    () => [],
+  ));
+  assert.equal(campaignBodyHasSource({ text: "21980666452,Ka" }), true);
+  assert.equal(campaignContactsMatch(fromText.contacts, preview.contacts), true);
+  assert.equal(campaignContactsMatch(fromText.contacts, [{ phone: "5511988887777", name: "Ana" }]), false);
 });
 
 test("tenant_fh-imports fica de fora da função", () => {

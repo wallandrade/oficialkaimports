@@ -5,13 +5,13 @@ import { maskWhatsappPhone } from "../lib/whatsapp-outbound-policy";
 import {
   CAMPAIGN_MESSAGE_MAX,
   CAMPAIGN_RECIPIENT_MAX,
+  campaignBodyHasSource,
   campaignContactsMatch,
   campaignFeatureEnabled,
   campaignInstanceKey,
   normalizeCampaignPacing,
   normalizeCampaignPhone,
-  parseCampaignText,
-  parseCampaignTable,
+  parseCampaignSource,
   parseSaoPauloDateTime,
   previewCampaignContacts,
   renderCampaignMessage,
@@ -67,21 +67,17 @@ function channelList() {
   ];
 }
 
+function submittedContacts(body: Record<string, unknown>): CampaignContactInput[] {
+  if (!Array.isArray(body.contacts)) return [];
+  return body.contacts.map((item) => {
+    const row = item && typeof item === "object" ? item as { phone?: unknown; name?: unknown } : {};
+    return { phone: String(row.phone || ""), name: row.name == null ? null : String(row.name) };
+  });
+}
+
 function contactsFromBody(body: Record<string, unknown>): CampaignContactInput[] {
-  if (Array.isArray(body.contacts)) {
-    return body.contacts.map((item) => {
-      const row = item && typeof item === "object" ? item as { phone?: unknown; name?: unknown } : {};
-      return { phone: String(row.phone || ""), name: row.name == null ? null : String(row.name) };
-    });
-  }
-  const text = String(body.text || body.csvText || "");
-  if (text.trim()) return parseCampaignText(text);
-  const fileBase64 = String(body.fileBase64 || "");
-  const fileName = String(body.fileName || "").toLowerCase();
-  if (!fileBase64) return [];
-  const buffer = Buffer.from(fileBase64, "base64");
-  if (fileName.endsWith(".xlsx")) return parseCampaignTable(parseCampaignXlsx(buffer));
-  return parseCampaignText(buffer.toString("utf8"));
+  if (campaignBodyHasSource(body)) return parseCampaignSource(body, parseCampaignXlsx);
+  return submittedContacts(body);
 }
 
 router.get("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
@@ -171,16 +167,19 @@ router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin
     res.status(503).json({ error: "ZAPI_NOT_CONFIGURED", message: "O canal escolhido ainda não tem credencial da Z-API." });
     return;
   }
-  const hasSource = Boolean(String(body.text || body.csvText || "").trim() || String(body.fileBase64 || "").trim());
+  if (!campaignBodyHasSource(body)) {
+    res.status(400).json({ error: "NEED_SOURCE", message: "Confira a lista de novo antes de agendar." });
+    return;
+  }
   let preview;
   try {
-    preview = previewCampaignContacts(hasSource ? contactsFromBody(body) : contactsFromBody({ contacts: body.contacts }));
+    preview = previewCampaignContacts(parseCampaignSource(body, parseCampaignXlsx));
   } catch {
     res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista." });
     return;
   }
   if (Array.isArray(body.contacts) && body.contacts.length > 0) {
-    const submitted = previewCampaignContacts(contactsFromBody({ contacts: body.contacts }));
+    const submitted = previewCampaignContacts(submittedContacts(body));
     if (!campaignContactsMatch(preview.contacts, submitted.contacts)) {
       res.status(409).json({ error: "PREVIEW_STALE", message: "A lista mudou. Confira os números de novo antes de agendar." });
       return;

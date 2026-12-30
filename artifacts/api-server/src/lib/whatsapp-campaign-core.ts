@@ -161,6 +161,33 @@ export function parseCampaignTable(rows: string[][]): CampaignContactInput[] {
   return contacts;
 }
 
+export function campaignBodyHasSource(body: {
+  text?: unknown;
+  csvText?: unknown;
+  fileBase64?: unknown;
+}): boolean {
+  return Boolean(String(body.text || body.csvText || "").trim() || String(body.fileBase64 || "").trim());
+}
+
+export function parseCampaignSource(
+  body: {
+    text?: unknown;
+    csvText?: unknown;
+    fileName?: unknown;
+    fileBase64?: unknown;
+  },
+  parseXlsx: (buffer: Buffer) => string[][],
+): CampaignContactInput[] {
+  const text = String(body.text || body.csvText || "");
+  if (text.trim()) return parseCampaignText(text);
+  const fileBase64 = String(body.fileBase64 || "");
+  const fileName = String(body.fileName || "").toLowerCase();
+  if (!fileBase64) return [];
+  const buffer = Buffer.from(fileBase64, "base64");
+  if (fileName.endsWith(".xlsx")) return parseCampaignTable(parseXlsx(buffer));
+  return parseCampaignText(buffer.toString("utf8"));
+}
+
 export function parseCampaignText(text: string): CampaignContactInput[] {
   const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (lines.length === 0) return [];
