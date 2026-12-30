@@ -1,12 +1,13 @@
 # Regras de negócio — KA Imports
 
-> **Última atualização:** 2026-12-29
+> **Última atualização:** 2026-12-30
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Planilha de disparo lê XLSX com prefixo e a prévia não some no zero silencioso | O leitor aceita tags com prefixo (`x:row`, `x:c`), `t="str"`, shared strings, célula vazia, workbook da primeira aba e zip com data descriptor. Arquivo ilegível ou lista sem números responde 400 com mensagem. O botão **Carregar planilha (CSV ou XLSX)** guarda o arquivo; **Conferir lista** reconfere essa fonte. Erro da prévia aparece junto da lista | Ritmo, janela, canais, 409 `PREVIEW_STALE`, `tenant_fh-imports` e n8n |
 | 2026-12-29 | Disparos agendados de WhatsApp | Admin com acesso global agenda texto para uma lista, no horário de Brasília. Padrão: 20 mensagens a cada 60 min, atraso de 30–90 s, janela 08:00–20:00. Pausa, retoma, cancela e pausa sozinho após falhas seguidas. Canal padrão Ka bot. `tenant_fh-imports` e seller-scoped ficam de fora. Editar a lista ou falhar a conferência apaga a prévia; só a conferência mais nova vale | Fila de avisos do cliente (10 min / 10 por hora). Grupos, recuperação e n8n. Sem foto |
 | 2026-12-13 | Login da Beatriz abre a meta semanal na hora | Na loja 1, `beatrizka_` (acesso global, sem `sellerCode`) entra na Visão Geral com o filtro `beatriz`. A barra pede `GET /api/admin/seller-weekly-goal?sellerCode=beatriz` nesse primeiro carregamento. Ela ainda troca para "Todos os vendedores" ou outro slug | Outro admin global continua em "Todos os vendedores". Seller-scoped e `tenant_fh-imports` iguais. A lista de Pedidos não nasce filtrada. `isPrimary` dela continua true |
 | 2026-12-12 | Meta semanal opt-in do vendedor | `sellers.commission_mode` `flat` (padrão) ou `weekly_tier`, com faixas em `weekly_goal_tiers`. Semana segunda–domingo em America/Sao_Paulo, base `orders.total` de pedidos `paid`/`completed` com `paid_at`, fora filho de reenvio. A taxa da faixa regrava `seller_commission_rate_snapshot` dos pedidos ainda sem lote pago. O fechamento (`seller_commission_payments.applied_rate`) só entra depois do domingo e leva a semana inteira. A barra fica na Visão Geral (`GET /api/admin/seller-weekly-goal`). Admin com acesso global liga na aba Vendedores | Taxa fixa de quem continua `flat`. Afiliado. Cobrança custom fora do lote. `tenant_fh-imports` não liga a meta |

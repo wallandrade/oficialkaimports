@@ -1,12 +1,13 @@
 # Arquitetura — KA Imports
 
-> **Última atualização:** 2026-12-29
+> **Última atualização:** 2026-12-30
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Leitor XLSX dos disparos em `whatsapp-campaign-xlsx.ts` | Zip pelo diretório central, XML com ou sem prefixo, primeira aba via `workbook.xml` + rels. Sem pacote novo | Schema, job e rotas de campanha. Sem coluna nova |
 | 2026-12-29 | Tabelas `whatsapp_campaigns` e `whatsapp_campaign_recipients` | Schema Drizzle em `whatsapp-outbound-queue.ts` e o boot (`runtime-schema` cria se não existir). Job `startWhatsappCampaignJob` a cada 15 s, com `GET_LOCK` por campanha. Rotas `/api/admin/whatsapp/campaigns*`. Aba **Disparos agendados** | Fila `whatsapp_outbound_queue` e o ritmo de 10 min. Sem coluna nova nas tabelas antigas |
 | 2026-12-12 | Meta semanal de comissão | Colunas no boot (`runtime-schema`): `sellers.commission_mode`, `sellers.weekly_goal_tiers`, `orders.paid_at`, `seller_commission_payments.applied_rate`. Regra pura em `seller-weekly-goal.ts`; gravação em `seller-weekly-commission-sync.ts`. `GET /api/admin/seller-weekly-goal`. Card `SellerWeeklyGoalCard` acima do filtro da Visão Geral | Lote de vendedor `flat` continua por `created_at` e snapshot da criação. Sem tabela nova |
 | 2026-12-01 | Link do vendedor em ofertas e categoria | `OffersPage` (`/:seller/ofertas`) e `CategoryPage` (`/:seller/categoria/:categoryName`) gravam o slug no render com `rememberSellerFromLink`, antes de qualquer `return`. As outras rotas `/:seller` já gravavam | API, rodízio e a Home |

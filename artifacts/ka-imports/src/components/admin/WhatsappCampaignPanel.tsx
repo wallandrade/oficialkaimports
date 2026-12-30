@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
+  campaignPreviewPayload,
   campaignScheduleBlocked,
   isCurrentPreviewRequest,
+  type CampaignListFile,
 } from "@/lib/whatsapp-campaign-preview";
 
 type Channel = { key: string; label: string; ready: boolean; isDefault: boolean };
@@ -103,12 +105,16 @@ export function WhatsappCampaignPanel() {
   const [testPhone, setTestPhone] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewSource, setPreviewSource] = useState<Record<string, unknown> | null>(null);
+  const [listFile, setListFile] = useState<CampaignListFile | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const previewSeqRef = useRef(0);
   const previewAbortRef = useRef<AbortController | null>(null);
+  const listEpochRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   function invalidatePreview() {
     previewSeqRef.current += 1;
@@ -116,6 +122,7 @@ export function WhatsappCampaignPanel() {
     previewAbortRef.current = null;
     setPreview(null);
     setPreviewSource(null);
+    setListError("");
   }
 
   const selectedChannel = useMemo(
@@ -153,6 +160,7 @@ export function WhatsappCampaignPanel() {
     previewAbortRef.current = controller;
     setBusy(true);
     setError("");
+    setListError("");
     setPreview(null);
     setPreviewSource(null);
     try {
@@ -166,7 +174,7 @@ export function WhatsappCampaignPanel() {
       const json = await res.json() as Preview & { message?: string };
       if (!isCurrentPreviewRequest(seq, previewSeqRef.current)) return;
       if (!res.ok) {
-        setError(json.message || "Não foi possível ler a lista.");
+        setListError(json.message || "Não foi possível ler a lista.");
         return;
       }
       setPreview(json);
@@ -174,7 +182,7 @@ export function WhatsappCampaignPanel() {
     } catch (err) {
       if (!isCurrentPreviewRequest(seq, previewSeqRef.current)) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
-      setError("Não foi possível ler a lista.");
+      setListError("Não foi possível ler a lista.");
     } finally {
       if (isCurrentPreviewRequest(seq, previewSeqRef.current)) setBusy(false);
     }
@@ -239,6 +247,8 @@ export function WhatsappCampaignPanel() {
       setNotice("Disparo agendado.");
       setPreview(null);
       setPreviewSource(null);
+      setListFile(null);
+      setListError("");
       setText("");
       await load();
     } finally {
@@ -318,29 +328,45 @@ export function WhatsappCampaignPanel() {
             value={text}
             disabled={busy}
             onChange={(e) => {
+              listEpochRef.current += 1;
+              setListFile(null);
               setText(e.target.value);
               invalidatePreview();
             }}
           />
         </label>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void runPreview({ text })}>Conferir lista</Button>
-          <label className="inline-flex items-center gap-2 text-sm">
-            CSV ou XLSX
-            <input
-              type="file"
-              disabled={busy}
-              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                invalidatePreview();
-                void fileToPayload(file).then((payload) => runPreview(payload));
-              }}
-            />
-          </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void runPreview(campaignPreviewPayload(text, listFile))}>Conferir lista</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+            Carregar planilha (CSV ou XLSX)
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            disabled={busy}
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const epoch = listEpochRef.current + 1;
+              listEpochRef.current = epoch;
+              invalidatePreview();
+              void fileToPayload(file).then((payload) => {
+                if (epoch !== listEpochRef.current) return;
+                setListFile(payload);
+                setText("");
+                void runPreview(payload);
+              }).catch(() => {
+                if (epoch !== listEpochRef.current) return;
+                setListError("Não foi possível ler o arquivo.");
+              });
+            }}
+          />
         </div>
+        {listFile ? <p className="text-sm">Arquivo carregado: {listFile.fileName}</p> : null}
+        {listError ? <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{listError}</div> : null}
         {preview ? (
           <div className="rounded-lg bg-muted/40 p-3 text-sm space-y-2">
             <p>Total {preview.total} · válidos {preview.valid} · inválidos {preview.invalid} · duplicados {preview.duplicates}</p>
