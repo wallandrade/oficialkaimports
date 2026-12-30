@@ -17,7 +17,7 @@ import {
   renderCampaignMessage,
   type CampaignContactInput,
 } from "../lib/whatsapp-campaign-core";
-import { parseCampaignXlsx } from "../lib/whatsapp-campaign-xlsx";
+import { campaignXlsxErrorMessage, parseCampaignXlsx } from "../lib/whatsapp-campaign-xlsx";
 import {
   cancelCampaign,
   pauseCampaign,
@@ -80,6 +80,18 @@ function contactsFromBody(body: Record<string, unknown>): CampaignContactInput[]
   return submittedContacts(body);
 }
 
+function campaignListReadError(err: unknown): { error: string; message: string } {
+  const code = err instanceof Error ? err.message : "";
+  const xlsxMessage = campaignXlsxErrorMessage(code);
+  if (code === "xlsx_empty" || code === "list_empty") {
+    return { error: "EMPTY_LIST", message: xlsxMessage || "A lista não tem números para conferir." };
+  }
+  return {
+    error: "INVALID_FILE",
+    message: xlsxMessage || "Não foi possível ler a lista. Use CSV, XLSX ou cole os números.",
+  };
+}
+
 router.get("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
   const scope = denyIfUnavailable(req, res);
   if (!scope) return;
@@ -97,7 +109,15 @@ router.post("/admin/whatsapp/campaigns/preview", requireAdminAuth, requireStoreW
   const scope = denyIfUnavailable(req, res);
   if (!scope) return;
   try {
-    const preview = previewCampaignContacts(contactsFromBody((req.body || {}) as Record<string, unknown>));
+    const contacts = contactsFromBody((req.body || {}) as Record<string, unknown>);
+    if (contacts.length === 0) {
+      res.status(400).json({
+        error: "EMPTY_LIST",
+        message: "A lista não tem números para conferir. Confira a planilha ou cole os telefones.",
+      });
+      return;
+    }
+    const preview = previewCampaignContacts(contacts);
     res.json({
       total: preview.total,
       valid: preview.valid,
@@ -106,8 +126,8 @@ router.post("/admin/whatsapp/campaigns/preview", requireAdminAuth, requireStoreW
       rows: preview.rows.slice(0, 200),
       contacts: preview.contacts,
     });
-  } catch {
-    res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista. Use CSV, XLSX ou cole os números." });
+  } catch (err) {
+    res.status(400).json(campaignListReadError(err));
   }
 });
 
@@ -174,8 +194,8 @@ router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin
   let preview;
   try {
     preview = previewCampaignContacts(parseCampaignSource(body, parseCampaignXlsx));
-  } catch {
-    res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista." });
+  } catch (err) {
+    res.status(400).json(campaignListReadError(err));
     return;
   }
   if (Array.isArray(body.contacts) && body.contacts.length > 0) {

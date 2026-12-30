@@ -15,3 +15,13 @@ export function campaignContactsMatch(
   if (left.length !== right.length) return false;
   return left.every((item, index) => item.phone === right[index]?.phone && (item.name || null) === (right[index]?.name || null));
 }
+
+export type CampaignListFile = { fileName: string; fileBase64: string };
+
+export function campaignPreviewPayload(
+  text: string,
+  file: CampaignListFile | null,
+): Record<string, unknown> {
+  if (file) return { fileName: file.fileName, fileBase64: file.fileBase64 };
+  return { text };
+}

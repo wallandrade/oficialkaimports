@@ -1,12 +1,13 @@
 # Padrões de código — KA Imports
 
-> **Última atualização:** 2026-12-29
+> **Última atualização:** 2026-12-30
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Anti-padrão: ler XLSX só com tag sem prefixo, ou devolver prévia 0 quando o arquivo não abriu | `parseCampaignXlsx` aceita prefixo em qualquer elemento e o zip pelo diretório central. Prévia sem linhas responde 400. **Conferir lista** reusa o arquivo carregado, não o textarea vazio | CSV e texto colado. Sem dependência nova de planilha |
 | 2026-12-29 | Anti-padrão: disparo em massa na fila de 10 min, no n8n ou reenviando `sending` após restart | Campanha tem worker, lote, janela e lock próprios. Ka bot não cai em `ZAPI_MAIN_*`. Reinício marca envio incerto como falha | Avisos de pedido continuam em `sendCustomerWhatsapp` |
 | 2026-12-13 | Anti-padrão: default da Visão Geral da Beatriz via `ADMIN_SELLER_SCOPE_MAP` ou tirando `isPrimary` | O filtro inicial vem de `defaultSellerFilter` no verify e só vale no `statsSeller` da Visão Geral. O dropdown continua livre | Escopo de seller, filial e os outros admins globais |
 | 2026-12-12 | Anti-padrão: meta semanal como taxa fixa, ou ligar em `tenant_fh-imports` | A faixa só vale com `commission_mode = weekly_tier`. O número da barra e do lote saem de `quoteWeeklyCommission`. Semana aberta não fecha | Vendedor `flat` e a loja FH |
@@ -249,6 +250,7 @@ Código > memória > suposições.
 
 ## Anti-padrões (não reintroduzir)
 
+- Ler XLSX de disparo só com tag sem prefixo (`<row>`, `<c>`, `<si>`), ou tratar falha/zero linhas como prévia `Total 0`. Planilha real pode vir com `<x:row>`, `t="str"` e zip com data descriptor. `parseCampaignXlsx` lê o diretório central e aceita prefixo. Prévia sem números responde 400. **Conferir lista** reusa o arquivo carregado; não manda o textarea vazio por cima.
 - Mandar disparo agendado pela fila `whatsapp_outbound_queue` ou pelo n8n. A fila do cliente é 1 a cada 10 min e 10 por hora. A campanha usa `sendZapiMessage` e o próprio ritmo. Não reenviar destinatário que ficou `sending` depois do restart: marca `envio_incerto_apos_reinicio`. Não usar `ZAPI_MAIN_*` no lugar de `ZAPI_KA_BOT_*`. Não abrir a aba em seller-scoped nem em `tenant_fh-imports`. Não logar telefone inteiro nem token.
 - Colocar `beatrizka_` no `ADMIN_SELLER_SCOPE_MAP`, ou tirar `isPrimary`, para a meta semanal aparecer ao abrir o admin. Ela continua com acesso global e `sellerCode` nulo. O default é só `defaultSellerFilter: "beatriz"` no `GET /api/admin/verify`, aplicado uma vez no filtro da Visão Geral (`statsSeller`). Não desabilitar "Todos os vendedores". Não usar esse default em outro login global, em seller-scoped nem em `tenant_fh-imports`. Não mudar o filtro da lista de Pedidos.
 - Abrir `/:seller/ofertas`, `/:seller/categoria/:nome` ou outra rota `/:seller` sem gravar o slug no render, antes do layout. Sem `sellerCode` na sessão a compra cai em `assignNextOrganicSeller`. A gravação é síncrona (`rememberSellerFromLink` ou `setSellerContext`), o último link vale, a Home não apaga e não há TTL. Não mover isso para o backend nem para o rodízio. O `useRef` fica com os outros hooks, antes de qualquer `return`.
