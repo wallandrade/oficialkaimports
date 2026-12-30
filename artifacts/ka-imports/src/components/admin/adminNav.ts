@@ -29,7 +29,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   { id: "envios", label: "Envios", icon: "Truck", items: ["fretes", "envioecom", "listaNegra"] },
   { id: "clientes", label: "Clientes", icon: "Users", items: ["customers", "recurringCustomers", "kyc", "support"] },
   { id: "marketing", label: "Marketing", icon: "Megaphone", items: ["coupons", "flashOffers", "orderBumps", "socialProof", "raffles"] },
-  { id: "whatsapp", label: "WhatsApp", icon: "MessageCircle", items: ["recuperacao", "automacao"] },
+  { id: "whatsapp", label: "WhatsApp", icon: "MessageCircle", items: ["recuperacao", "disparos", "automacao"] },
   {
     id: "financeiro",
     label: "Financeiro",

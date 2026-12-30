@@ -2052,6 +2052,57 @@ async function ensureWhatsappGroupModerationLogTable(databaseName: string): Prom
   `);
 }
 
+async function ensureWhatsappCampaignTables(databaseName: string): Promise<void> {
+  if (!(await tableExists("whatsapp_campaigns", databaseName))) {
+    await pool.query(`
+      CREATE TABLE whatsapp_campaigns (
+        id VARCHAR(64) NOT NULL,
+        tenant_id VARCHAR(255) NOT NULL,
+        name VARCHAR(120) NULL,
+        message TEXT NOT NULL,
+        instance_key VARCHAR(32) NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'scheduled',
+        scheduled_at TIMESTAMP NOT NULL,
+        batch_size INT NOT NULL DEFAULT 20,
+        batch_interval_minutes INT NOT NULL DEFAULT 60,
+        delay_min_seconds INT NOT NULL DEFAULT 30,
+        delay_max_seconds INT NOT NULL DEFAULT 90,
+        window_start VARCHAR(5) NOT NULL DEFAULT '08:00',
+        window_end VARCHAR(5) NOT NULL DEFAULT '20:00',
+        consecutive_failure_threshold INT NOT NULL DEFAULT 5,
+        consecutive_failures INT NOT NULL DEFAULT 0,
+        pause_reason VARCHAR(240) NULL,
+        next_send_at TIMESTAMP NULL,
+        batch_started_at TIMESTAMP NULL,
+        batch_sent_count INT NOT NULL DEFAULT 0,
+        created_by VARCHAR(120) NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY whatsapp_campaigns_tenant_status (tenant_id, status, next_send_at)
+      )
+    `);
+  }
+  if (await tableExists("whatsapp_campaign_recipients", databaseName)) return;
+  await pool.query(`
+    CREATE TABLE whatsapp_campaign_recipients (
+      id VARCHAR(64) NOT NULL,
+      campaign_id VARCHAR(64) NOT NULL,
+      tenant_id VARCHAR(255) NOT NULL,
+      phone VARCHAR(32) NOT NULL,
+      name VARCHAR(120) NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'pending',
+      last_error VARCHAR(160) NULL,
+      sent_at TIMESTAMP NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY whatsapp_campaign_recipients_phone (campaign_id, phone),
+      KEY whatsapp_campaign_recipients_pick (campaign_id, status, created_at)
+    )
+  `);
+}
+
 async function ensureWhatsappOutboundQueueTable(databaseName: string): Promise<void> {
   if (await tableExists("whatsapp_outbound_queue", databaseName)) return;
   await pool.query(`
@@ -2097,6 +2148,7 @@ export async function ensureRuntimeSchema(): Promise<void> {
     await ensureWhatsappGroupCampaignTables(databaseName);
     await ensureWhatsappGroupModerationLogTable(databaseName);
     await ensureWhatsappOutboundQueueTable(databaseName);
+    await ensureWhatsappCampaignTables(databaseName);
     await ensureOrderBankDepositsTable(databaseName);
     await ensureProductsColumns(databaseName);
     await ensureSellersColumns(databaseName);

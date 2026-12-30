@@ -1,0 +1,279 @@
+import { Router, type IRouter, type Request, type Response } from "express";
+import { getAdminScope, requireAdminAuth, requireStoreWideAdmin } from "./admin-auth";
+import { zapiInstanceReady } from "../lib/zapi-send";
+import { maskWhatsappPhone } from "../lib/whatsapp-outbound-policy";
+import {
+  CAMPAIGN_MESSAGE_MAX,
+  CAMPAIGN_RECIPIENT_MAX,
+  campaignBodyHasSource,
+  campaignContactsMatch,
+  campaignFeatureEnabled,
+  campaignInstanceKey,
+  normalizeCampaignPacing,
+  normalizeCampaignPhone,
+  parseCampaignSource,
+  parseSaoPauloDateTime,
+  previewCampaignContacts,
+  renderCampaignMessage,
+  type CampaignContactInput,
+} from "../lib/whatsapp-campaign-core";
+import { parseCampaignXlsx } from "../lib/whatsapp-campaign-xlsx";
+import {
+  cancelCampaign,
+  pauseCampaign,
+  resumeCampaign,
+} from "../lib/whatsapp-campaign-worker";
+import {
+  getCampaignDetail,
+  insertCampaign,
+  listCampaigns,
+  loadCampaignForTenant,
+  mysqlCampaignStore,
+  sendCampaignTest,
+} from "../lib/whatsapp-campaign-store";
+
+const router: IRouter = Router();
+
+function denyIfUnavailable(req: Request, res: Response): { tenantId: string; username: string } | null {
+  const scope = getAdminScope(req);
+  const tenantId = String(scope?.tenantId || "").trim() || "tenant_loja1";
+  if (!campaignFeatureEnabled(tenantId)) {
+    res.status(404).json({ error: "NOT_FOUND", message: "Disparos agendados não estão disponíveis nesta loja." });
+    return null;
+  }
+  return { tenantId, username: String(scope?.username || "") };
+}
+
+function channelList() {
+  return [
+    {
+      key: "ka_bot",
+      label: "Ka bot (21 98066-6452)",
+      ready: zapiInstanceReady("ka_bot"),
+      isDefault: true,
+    },
+    {
+      key: "main",
+      label: "Principal",
+      ready: zapiInstanceReady("main"),
+      isDefault: false,
+    },
+    {
+      key: "poly",
+      label: "Poly",
+      ready: zapiInstanceReady("poly"),
+      isDefault: false,
+    },
+  ];
+}
+
+function submittedContacts(body: Record<string, unknown>): CampaignContactInput[] {
+  if (!Array.isArray(body.contacts)) return [];
+  return body.contacts.map((item) => {
+    const row = item && typeof item === "object" ? item as { phone?: unknown; name?: unknown } : {};
+    return { phone: String(row.phone || ""), name: row.name == null ? null : String(row.name) };
+  });
+}
+
+function contactsFromBody(body: Record<string, unknown>): CampaignContactInput[] {
+  if (campaignBodyHasSource(body)) return parseCampaignSource(body, parseCampaignXlsx);
+  return submittedContacts(body);
+}
+
+router.get("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  try {
+    const campaigns = await listCampaigns(scope.tenantId);
+    res.set("Cache-Control", "no-store");
+    res.json({ campaigns, channels: channelList() });
+  } catch {
+    console.warn("[WhatsApp disparo] lista falhou");
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível ler os disparos." });
+  }
+});
+
+router.post("/admin/whatsapp/campaigns/preview", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  try {
+    const preview = previewCampaignContacts(contactsFromBody((req.body || {}) as Record<string, unknown>));
+    res.json({
+      total: preview.total,
+      valid: preview.valid,
+      invalid: preview.invalid,
+      duplicates: preview.duplicates,
+      rows: preview.rows.slice(0, 200),
+      contacts: preview.contacts,
+    });
+  } catch {
+    res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista. Use CSV, XLSX ou cole os números." });
+  }
+});
+
+router.post("/admin/whatsapp/campaigns/test", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const instance = campaignInstanceKey(body.instanceKey) || "ka_bot";
+  const phone = normalizeCampaignPhone(body.phone);
+  const message = String(body.message || "").trim();
+  if (!phone.ok) {
+    res.status(400).json({ error: "INVALID_PHONE", message: `Número inválido: ${phone.reason}.` });
+    return;
+  }
+  if (!message) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "Escreva a mensagem de texto." });
+    return;
+  }
+  if (message.length > CAMPAIGN_MESSAGE_MAX) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "A mensagem passou de 4096 caracteres." });
+    return;
+  }
+  if (!zapiInstanceReady(instance)) {
+    res.status(503).json({ error: "ZAPI_NOT_CONFIGURED", message: "O canal escolhido ainda não tem credencial da Z-API." });
+    return;
+  }
+  const rendered = renderCampaignMessage(message, String(body.name || ""));
+  const sent = await sendCampaignTest({ instance, phone: phone.phone, message: rendered });
+  if (!sent.ok) {
+    console.warn("[WhatsApp disparo] teste falhou", { instance, phoneMask: maskWhatsappPhone(phone.phone), error: sent.error });
+    res.status(502).json({ error: "SEND_FAILED", message: "A Z-API não aceitou o envio de teste." });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const message = String(body.message || "").trim();
+  const instance = campaignInstanceKey(body.instanceKey) || "ka_bot";
+  const scheduledAt = parseSaoPauloDateTime(body.scheduledAtLocal || body.scheduledAt);
+  if (!message) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "Escreva a mensagem de texto." });
+    return;
+  }
+  if (message.length > CAMPAIGN_MESSAGE_MAX) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "A mensagem passou de 4096 caracteres." });
+    return;
+  }
+  if (!scheduledAt) {
+    res.status(400).json({ error: "INVALID_SCHEDULE", message: "Informe a data e a hora de início no horário de Brasília." });
+    return;
+  }
+  if (!zapiInstanceReady(instance)) {
+    res.status(503).json({ error: "ZAPI_NOT_CONFIGURED", message: "O canal escolhido ainda não tem credencial da Z-API." });
+    return;
+  }
+  if (!campaignBodyHasSource(body)) {
+    res.status(400).json({ error: "NEED_SOURCE", message: "Confira a lista de novo antes de agendar." });
+    return;
+  }
+  let preview;
+  try {
+    preview = previewCampaignContacts(parseCampaignSource(body, parseCampaignXlsx));
+  } catch {
+    res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista." });
+    return;
+  }
+  if (Array.isArray(body.contacts) && body.contacts.length > 0) {
+    const submitted = previewCampaignContacts(submittedContacts(body));
+    if (!campaignContactsMatch(preview.contacts, submitted.contacts)) {
+      res.status(409).json({ error: "PREVIEW_STALE", message: "A lista mudou. Confira os números de novo antes de agendar." });
+      return;
+    }
+  }
+  if (preview.valid < 1) {
+    res.status(400).json({ error: "NO_RECIPIENTS", message: "Inclua pelo menos um número válido." });
+    return;
+  }
+  if (preview.valid > CAMPAIGN_RECIPIENT_MAX) {
+    res.status(400).json({ error: "TOO_MANY", message: "A lista passou de 5000 números válidos." });
+    return;
+  }
+  try {
+    const id = await insertCampaign({
+      tenantId: scope.tenantId,
+      name: String(body.name || "").trim().slice(0, 120) || null,
+      message,
+      instanceKey: instance,
+      scheduledAt,
+      pacing: normalizeCampaignPacing({
+        batchSize: body.batchSize as number,
+        batchIntervalMinutes: body.batchIntervalMinutes as number,
+        delayMinSeconds: body.delayMinSeconds as number,
+        delayMaxSeconds: body.delayMaxSeconds as number,
+        windowStart: body.windowStart as string,
+        windowEnd: body.windowEnd as string,
+        consecutiveFailureThreshold: body.consecutiveFailureThreshold as number,
+      }),
+      createdBy: scope.username || null,
+      contacts: preview.contacts,
+    });
+    res.status(201).json({ id });
+  } catch {
+    console.warn("[WhatsApp disparo] gravação falhou");
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível agendar o disparo." });
+  }
+});
+
+router.get("/admin/whatsapp/campaigns/:id", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  try {
+    const detail = await getCampaignDetail(scope.tenantId, String(req.params.id || ""));
+    if (!detail) {
+      res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
+      return;
+    }
+    res.set("Cache-Control", "no-store");
+    res.json(detail);
+  } catch {
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível ler o disparo." });
+  }
+});
+
+async function mutateCampaign(
+  req: Request,
+  res: Response,
+  action: "pause" | "resume" | "cancel",
+): Promise<void> {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  const id = String(req.params.id || "");
+  const current = await loadCampaignForTenant(scope.tenantId, id);
+  if (!current) {
+    res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
+    return;
+  }
+  const locked = await mysqlCampaignStore.lockCampaign(id);
+  if (!locked) {
+    res.status(409).json({ error: "BUSY", message: "Este disparo está sendo processado. Tente de novo." });
+    return;
+  }
+  try {
+    if (action === "pause") await pauseCampaign(mysqlCampaignStore, id, "Pausado pelo admin.");
+    if (action === "resume") await resumeCampaign(mysqlCampaignStore, id, Date.now());
+    if (action === "cancel") await cancelCampaign(mysqlCampaignStore, id);
+    const detail = await getCampaignDetail(scope.tenantId, id);
+    res.json(detail);
+  } catch {
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível atualizar o disparo." });
+  } finally {
+    await mysqlCampaignStore.unlockCampaign(id);
+  }
+}
+
+router.post("/admin/whatsapp/campaigns/:id/pause", requireAdminAuth, requireStoreWideAdmin, (req, res) => {
+  void mutateCampaign(req, res, "pause");
+});
+router.post("/admin/whatsapp/campaigns/:id/resume", requireAdminAuth, requireStoreWideAdmin, (req, res) => {
+  void mutateCampaign(req, res, "resume");
+});
+router.post("/admin/whatsapp/campaigns/:id/cancel", requireAdminAuth, requireStoreWideAdmin, (req, res) => {
+  void mutateCampaign(req, res, "cancel");
+});
+
+export default router;
