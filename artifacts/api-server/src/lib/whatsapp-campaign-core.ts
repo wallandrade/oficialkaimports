@@ -447,4 +447,3 @@ export function canCancelCampaign(status: string): boolean {
 export function canEditCampaign(status: string): boolean {
   return status === "scheduled" || status === "sending" || status === "paused";
 }
-
