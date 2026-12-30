@@ -30,7 +30,10 @@ import {
   loadCampaignForTenant,
   mysqlCampaignStore,
   sendCampaignTest,
+  updateCampaignAutoReply,
 } from "../lib/whatsapp-campaign-store";
+import { authorizeCampaignWebhook, normalizeCampaignAutoReply } from "../lib/whatsapp-campaign-reply-core";
+import { handleCampaignInboundSafe } from "../lib/whatsapp-campaign-reply";
 
 const router: IRouter = Router();
 
@@ -231,6 +234,11 @@ router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin
       }),
       createdBy: scope.username || null,
       contacts: preview.contacts,
+      autoReply: normalizeCampaignAutoReply({
+        enabled: body.autoReplyEnabled,
+        message: body.autoReplyMessage,
+        keywords: body.autoReplyKeywords,
+      }),
     });
     res.status(201).json({ id });
   } catch {
@@ -294,6 +302,58 @@ router.post("/admin/whatsapp/campaigns/:id/resume", requireAdminAuth, requireSto
 });
 router.post("/admin/whatsapp/campaigns/:id/cancel", requireAdminAuth, requireStoreWideAdmin, (req, res) => {
   void mutateCampaign(req, res, "cancel");
+});
+
+router.patch("/admin/whatsapp/campaigns/:id/auto-reply", requireAdminAuth, requireStoreWideAdmin, async (req, res) => {
+  const scope = denyIfUnavailable(req, res);
+  if (!scope) return;
+  const id = String(req.params.id || "");
+  const current = await loadCampaignForTenant(scope.tenantId, id);
+  if (!current) {
+    res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
+    return;
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  const autoReply = normalizeCampaignAutoReply({
+    enabled: body.autoReplyEnabled ?? body.enabled,
+    message: body.autoReplyMessage ?? body.message,
+    keywords: body.autoReplyKeywords ?? body.keywords,
+  });
+  if (autoReply.message.length > CAMPAIGN_MESSAGE_MAX) {
+    res.status(400).json({ error: "INVALID_MESSAGE", message: "A resposta automática passou de 4096 caracteres." });
+    return;
+  }
+  try {
+    const saved = await updateCampaignAutoReply(scope.tenantId, id, autoReply);
+    if (!saved) {
+      res.status(404).json({ error: "NOT_FOUND", message: "Disparo não encontrado." });
+      return;
+    }
+    const detail = await getCampaignDetail(scope.tenantId, id);
+    res.json(detail);
+  } catch {
+    res.status(500).json({ error: "INTERNAL_ERROR", message: "Não foi possível salvar a resposta automática." });
+  }
+});
+
+async function receiveCampaignWebhook(req: Request, res: Response): Promise<void> {
+  const auth = authorizeCampaignWebhook({
+    pathSecret: req.params.secret,
+    headerSecret: req.get("x-zapi-campaign-webhook-secret"),
+  });
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  await handleCampaignInboundSafe(req.body);
+  res.status(200).json({ ok: true });
+}
+
+router.post("/whatsapp/campaigns/inbound", (req, res) => {
+  void receiveCampaignWebhook(req, res);
+});
+router.post("/whatsapp/campaigns/inbound/:secret", (req, res) => {
+  void receiveCampaignWebhook(req, res);
 });
 
 export default router;

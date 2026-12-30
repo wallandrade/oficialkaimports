@@ -48,6 +48,9 @@ export const whatsappCampaignsTable = mysqlTable("whatsapp_campaigns", {
   batchStartedAt: timestamp("batch_started_at"),
   batchSentCount: int("batch_sent_count").notNull().default(0),
   createdBy: varchar("created_by", { length: 120 }),
+  autoReplyEnabled: int("auto_reply_enabled").notNull().default(0),
+  autoReplyMessage: text("auto_reply_message"),
+  autoReplyKeywords: text("auto_reply_keywords"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => ({
@@ -70,5 +73,30 @@ export const whatsappCampaignRecipientsTable = mysqlTable("whatsapp_campaign_rec
   pick: index("whatsapp_campaign_recipients_pick").on(table.campaignId, table.status, table.createdAt),
 }));
 
+/** Uma resposta por contato em cada disparo. Não guarda token. */
+export const whatsappCampaignRepliesTable = mysqlTable("whatsapp_campaign_replies", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  campaignId: varchar("campaign_id", { length: 64 }).notNull(),
+  recipientId: varchar("recipient_id", { length: 64 }).notNull(),
+  tenantId: varchar("tenant_id", { length: 255 }).notNull(),
+  phone: varchar("phone", { length: 32 }).notNull(),
+  inboundMessageId: varchar("inbound_message_id", { length: 160 }),
+  replyText: varchar("reply_text", { length: 280 }).notNull(),
+  replyKind: varchar("reply_kind", { length: 16 }).notNull(),
+  autoReplyStatus: varchar("auto_reply_status", { length: 16 }).notNull().default("none"),
+  autoReplyError: varchar("auto_reply_error", { length: 160 }),
+  sendAfter: timestamp("send_after"),
+  repliedAt: timestamp("replied_at").notNull().defaultNow(),
+  autoReplyAt: timestamp("auto_reply_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => ({
+  campaignRecipient: uniqueIndex("whatsapp_campaign_replies_recipient").on(table.campaignId, table.recipientId),
+  inboundMessage: uniqueIndex("whatsapp_campaign_replies_message").on(table.inboundMessageId),
+  due: index("whatsapp_campaign_replies_due").on(table.autoReplyStatus, table.sendAfter),
+  campaignKind: index("whatsapp_campaign_replies_kind").on(table.campaignId, table.replyKind, table.autoReplyStatus),
+}));
+
 export type WhatsappCampaignRow = typeof whatsappCampaignsTable.$inferSelect;
 export type WhatsappCampaignRecipientRow = typeof whatsappCampaignRecipientsTable.$inferSelect;
+export type WhatsappCampaignReplyRow = typeof whatsappCampaignRepliesTable.$inferSelect;

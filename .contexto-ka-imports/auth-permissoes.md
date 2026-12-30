@@ -1,12 +1,13 @@
 # Auth e permissões — KA Imports
 
-> **Última atualização:** 2026-12-29
+> **Última atualização:** 2026-12-30
 > Descreve o que *já existe no código*; não especular.
 
 ## Changelog
 
 | Data | O quê | Impacto | O que NÃO mudou |
 |------|--------|---------|-----------------|
+| 2026-12-30 | Resposta automática do disparo | `PATCH /api/admin/whatsapp/campaigns/:id/auto-reply` usa o mesmo `requireAdminAuth` + `requireStoreWideAdmin`. Seller-scoped 403. `tenant_fh-imports` 404. O webhook inbound não usa sessão: exige `ZAPI_CAMPAIGN_WEBHOOK_SECRET` | Recuperação e Automação |
 | 2026-12-29 | Disparos agendados só com acesso global | `/api/admin/whatsapp/campaigns*` usa `requireAdminAuth` + `requireStoreWideAdmin`. Seller-scoped 403. `tenant_fh-imports` responde 404. A aba some para esses dois | Recuperação e Automação. Primary-only da Automação |
 | 2026-12-13 | Login `beatrizka_` abre a Visão Geral em `beatriz` | `GET /api/admin/verify` manda `defaultSellerFilter: "beatriz"` só com acesso global, `sellerCode` vazio e `tenant_loja1`. O filtro da Visão Geral nasce nesse slug e a meta semanal pede `sellerCode=beatriz` no primeiro carregamento. O dropdown continua com "Todos os vendedores" | Outros admins globais seguem em `all`. `isPrimary` e `sellerCode` da Beatriz não mudam. Seller-scoped e `tenant_fh-imports` não recebem esse default. A lista de Pedidos não muda de filtro |
 | 2026-11-29 | Gasto da Meta só o admin principal da loja 1 | `GET /api/admin/meta-ads` e `POST /api/admin/meta-ads/sync` usam `requirePrimaryAdmin` e recusam outra loja. `PATCH` e `DELETE` de id `meta-ads-…` ou `yury-meta-ads:` respondem 409 antes de gravar | A lista e o cadastro manual de despesas continuam com `requireAdminAuth`. Seller-scoped e filial não disparam o pull |

@@ -2076,6 +2076,9 @@ async function ensureWhatsappCampaignTables(databaseName: string): Promise<void>
         batch_started_at TIMESTAMP NULL,
         batch_sent_count INT NOT NULL DEFAULT 0,
         created_by VARCHAR(120) NULL,
+        auto_reply_enabled TINYINT NOT NULL DEFAULT 0,
+        auto_reply_message TEXT NULL,
+        auto_reply_keywords TEXT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (id),
@@ -2083,8 +2086,18 @@ async function ensureWhatsappCampaignTables(databaseName: string): Promise<void>
       )
     `);
   }
-  if (await tableExists("whatsapp_campaign_recipients", databaseName)) return;
-  await pool.query(`
+  const campaignColumns = [
+    { name: "auto_reply_enabled", sql: "ALTER TABLE whatsapp_campaigns ADD COLUMN auto_reply_enabled TINYINT NOT NULL DEFAULT 0" },
+    { name: "auto_reply_message", sql: "ALTER TABLE whatsapp_campaigns ADD COLUMN auto_reply_message TEXT NULL" },
+    { name: "auto_reply_keywords", sql: "ALTER TABLE whatsapp_campaigns ADD COLUMN auto_reply_keywords TEXT NULL" },
+  ];
+  for (const column of campaignColumns) {
+    if (!(await columnExists("whatsapp_campaigns", column.name, databaseName))) {
+      await pool.query(column.sql);
+    }
+  }
+  if (!(await tableExists("whatsapp_campaign_recipients", databaseName))) {
+    await pool.query(`
     CREATE TABLE whatsapp_campaign_recipients (
       id VARCHAR(64) NOT NULL,
       campaign_id VARCHAR(64) NOT NULL,
@@ -2099,6 +2112,38 @@ async function ensureWhatsappCampaignTables(databaseName: string): Promise<void>
       PRIMARY KEY (id),
       UNIQUE KEY whatsapp_campaign_recipients_phone (campaign_id, phone),
       KEY whatsapp_campaign_recipients_pick (campaign_id, status, created_at)
+    )
+  `);
+  }
+  if (!(await indexExists("whatsapp_campaign_recipients", "whatsapp_campaign_recipients_sent_phone", databaseName))) {
+    await pool.query(`
+      ALTER TABLE whatsapp_campaign_recipients
+      ADD KEY whatsapp_campaign_recipients_sent_phone (phone, status, sent_at)
+    `);
+  }
+  if (await tableExists("whatsapp_campaign_replies", databaseName)) return;
+  await pool.query(`
+    CREATE TABLE whatsapp_campaign_replies (
+      id VARCHAR(64) NOT NULL,
+      campaign_id VARCHAR(64) NOT NULL,
+      recipient_id VARCHAR(64) NOT NULL,
+      tenant_id VARCHAR(255) NOT NULL,
+      phone VARCHAR(32) NOT NULL,
+      inbound_message_id VARCHAR(160) NULL,
+      reply_text VARCHAR(280) NOT NULL,
+      reply_kind VARCHAR(16) NOT NULL,
+      auto_reply_status VARCHAR(16) NOT NULL DEFAULT 'none',
+      auto_reply_error VARCHAR(160) NULL,
+      send_after TIMESTAMP NULL,
+      replied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      auto_reply_at TIMESTAMP NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY whatsapp_campaign_replies_recipient (campaign_id, recipient_id),
+      UNIQUE KEY whatsapp_campaign_replies_message (inbound_message_id),
+      KEY whatsapp_campaign_replies_due (auto_reply_status, send_after),
+      KEY whatsapp_campaign_replies_kind (campaign_id, reply_kind, auto_reply_status)
     )
   `);
 }
