@@ -131,6 +131,30 @@ test("outra resposta segue o atendimento e a falha do gancho também", async () 
   assert.equal(failed.suppressSupport, false);
 });
 
+test("sim com phone @lid usa o telefone real e segura o atendimento", async () => {
+  const store = new MemoryReplyStore();
+  const now = Date.parse("2026-12-30T18:00:00.000Z");
+  seed(store, now);
+  const hook = await handleMainCampaignSupportHook({
+    body: {
+      type: "ReceivedCallback",
+      phone: "81896604192873@lid",
+      chatLid: "81896604192873@lid",
+      senderPhone: "553592119139",
+      text: { message: "sim" },
+      messageId: "msg-lid",
+      instanceId: "main-inst",
+    },
+    tenantId: "tenant_loja1",
+    store,
+    now,
+    random: () => 0,
+    mainInstanceId: "main-inst",
+  });
+  assert.equal(hook.suppressSupport, true);
+  assert.equal(store.replies[0]?.replyKind, "yes");
+});
+
 test("grupo, poly e tenant_fh-imports não disparam o gancho", async () => {
   const store = new MemoryReplyStore();
   const now = Date.parse("2026-12-30T18:00:00.000Z");
