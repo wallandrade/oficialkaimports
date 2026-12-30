@@ -443,3 +443,8 @@ export function canResumeCampaign(status: string): boolean {
 export function canCancelCampaign(status: string): boolean {
   return status === "scheduled" || status === "sending" || status === "paused";
 }
+
+export function canEditCampaign(status: string): boolean {
+  return status === "scheduled" || status === "sending" || status === "paused";
+}
+
