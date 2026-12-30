@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  campaignContactsMatch,
   campaignFeatureEnabled,
   isInsideSendWindow,
   nextWindowOpen,
@@ -61,6 +62,12 @@ test("janela e próximo horário usam America/Sao_Paulo", () => {
 test("atraso aleatório fica entre o mínimo e o máximo", () => {
   assert.equal(randomDelayMs(30, 90, () => 0), 30_000);
   assert.equal(randomDelayMs(30, 90, () => 0.999), 90_000);
+});
+
+test("agendar recusa lista diferente da conferida", () => {
+  const preview = previewCampaignContacts(parseCampaignText("21980666452,Ka"));
+  assert.equal(campaignContactsMatch(preview.contacts, [{ phone: "5521980666452", name: "Ka" }]), true);
+  assert.equal(campaignContactsMatch(preview.contacts, [{ phone: "5511988887777", name: "Ka" }]), false);
 });
 
 test("tenant_fh-imports fica de fora da função", () => {

@@ -5,6 +5,7 @@ import { maskWhatsappPhone } from "../lib/whatsapp-outbound-policy";
 import {
   CAMPAIGN_MESSAGE_MAX,
   CAMPAIGN_RECIPIENT_MAX,
+  campaignContactsMatch,
   campaignFeatureEnabled,
   campaignInstanceKey,
   normalizeCampaignPacing,
@@ -170,16 +171,20 @@ router.post("/admin/whatsapp/campaigns", requireAdminAuth, requireStoreWideAdmin
     res.status(503).json({ error: "ZAPI_NOT_CONFIGURED", message: "O canal escolhido ainda não tem credencial da Z-API." });
     return;
   }
+  const hasSource = Boolean(String(body.text || body.csvText || "").trim() || String(body.fileBase64 || "").trim());
   let preview;
   try {
-    preview = previewCampaignContacts(
-      Array.isArray(body.contacts) && body.contacts.length > 0
-        ? contactsFromBody(body)
-        : contactsFromBody(body),
-    );
+    preview = previewCampaignContacts(hasSource ? contactsFromBody(body) : contactsFromBody({ contacts: body.contacts }));
   } catch {
     res.status(400).json({ error: "INVALID_FILE", message: "Não foi possível ler a lista." });
     return;
+  }
+  if (Array.isArray(body.contacts) && body.contacts.length > 0) {
+    const submitted = previewCampaignContacts(contactsFromBody({ contacts: body.contacts }));
+    if (!campaignContactsMatch(preview.contacts, submitted.contacts)) {
+      res.status(409).json({ error: "PREVIEW_STALE", message: "A lista mudou. Confira os números de novo antes de agendar." });
+      return;
+    }
   }
   if (preview.valid < 1) {
     res.status(400).json({ error: "NO_RECIPIENTS", message: "Inclua pelo menos um número válido." });

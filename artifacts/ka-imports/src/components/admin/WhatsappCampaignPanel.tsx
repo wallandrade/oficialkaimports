@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  campaignScheduleBlocked,
+  isCurrentPreviewRequest,
+} from "@/lib/whatsapp-campaign-preview";
 
 type Channel = { key: string; label: string; ready: boolean; isDefault: boolean };
 type CampaignRow = {
@@ -98,10 +102,21 @@ export function WhatsappCampaignPanel() {
   const [failureThreshold, setFailureThreshold] = useState("5");
   const [testPhone, setTestPhone] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewSource, setPreviewSource] = useState<Record<string, unknown> | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const previewSeqRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+
+  function invalidatePreview() {
+    previewSeqRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setPreview(null);
+    setPreviewSource(null);
+  }
 
   const selectedChannel = useMemo(
     () => channels.find((channel) => channel.key === instanceKey) || channels.find((channel) => channel.isDefault),
@@ -131,23 +146,37 @@ export function WhatsappCampaignPanel() {
   }, []);
 
   async function runPreview(payload: Record<string, unknown>) {
+    const seq = previewSeqRef.current + 1;
+    previewSeqRef.current = seq;
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setBusy(true);
     setError("");
+    setPreview(null);
+    setPreviewSource(null);
     try {
       const res = await fetch("/api/admin/whatsapp/campaigns/preview", {
         method: "POST",
         headers: authHeaders(),
         credentials: "include",
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
       const json = await res.json() as Preview & { message?: string };
+      if (!isCurrentPreviewRequest(seq, previewSeqRef.current)) return;
       if (!res.ok) {
         setError(json.message || "Não foi possível ler a lista.");
         return;
       }
       setPreview(json);
+      setPreviewSource(payload);
+    } catch (err) {
+      if (!isCurrentPreviewRequest(seq, previewSeqRef.current)) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setError("Não foi possível ler a lista.");
     } finally {
-      setBusy(false);
+      if (isCurrentPreviewRequest(seq, previewSeqRef.current)) setBusy(false);
     }
   }
 
@@ -174,7 +203,7 @@ export function WhatsappCampaignPanel() {
   }
 
   async function schedule() {
-    if (!preview || preview.valid < 1) {
+    if (campaignScheduleBlocked(preview) || !preview || !previewSource) {
       setError("Confira a lista antes de agendar.");
       return;
     }
@@ -191,6 +220,7 @@ export function WhatsappCampaignPanel() {
           message,
           instanceKey,
           scheduledAtLocal,
+          ...previewSource,
           contacts: preview.contacts,
           batchSize: Number(batchSize),
           batchIntervalMinutes: Number(batchIntervalMinutes),
@@ -208,6 +238,7 @@ export function WhatsappCampaignPanel() {
       }
       setNotice("Disparo agendado.");
       setPreview(null);
+      setPreviewSource(null);
       setText("");
       await load();
     } finally {
@@ -285,7 +316,11 @@ export function WhatsappCampaignPanel() {
             className="mt-1 w-full min-h-32 rounded-md border px-3 py-2 font-mono text-sm"
             placeholder={"Cole um número por linha, ou telefone,nome"}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              setText(e.target.value);
+              invalidatePreview();
+            }}
           />
         </label>
         <div className="flex flex-wrap gap-2">
@@ -294,10 +329,13 @@ export function WhatsappCampaignPanel() {
             CSV ou XLSX
             <input
               type="file"
+              disabled={busy}
               accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={(event) => {
                 const file = event.target.files?.[0];
+                event.target.value = "";
                 if (!file) return;
+                invalidatePreview();
                 void fileToPayload(file).then((payload) => runPreview(payload));
               }}
             />
@@ -365,7 +403,7 @@ export function WhatsappCampaignPanel() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={() => void sendTest()}>Enviar teste</Button>
-          <Button type="button" disabled={busy} onClick={() => void schedule()}>Agendar disparo</Button>
+          <Button type="button" disabled={busy || campaignScheduleBlocked(preview) || !previewSource} onClick={() => void schedule()}>Agendar disparo</Button>
         </div>
       </section>
 

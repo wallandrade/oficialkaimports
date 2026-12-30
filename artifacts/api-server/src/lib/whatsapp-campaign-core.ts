@@ -172,6 +172,14 @@ export function parseCampaignText(text: string): CampaignContactInput[] {
   return parseCampaignTable(lines.map((line) => splitCsvLine(line, delimiter)));
 }
 
+export function campaignContactsMatch(
+  left: Array<{ phone: string; name: string | null }>,
+  right: Array<{ phone: string; name: string | null }>,
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => item.phone === right[index]?.phone && (item.name || null) === (right[index]?.name || null));
+}
+
 export function previewCampaignContacts(inputs: CampaignContactInput[]): CampaignPreview {
   const seen = new Set<string>();
   const rows: CampaignPreviewRow[] = [];
